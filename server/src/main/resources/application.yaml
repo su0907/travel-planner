@@ -20,3 +20,5 @@ server:
 google:
   routes:
     base-url: https://routes.googleapis.com
+  places:
+    base-url: https://places.googleapis.com

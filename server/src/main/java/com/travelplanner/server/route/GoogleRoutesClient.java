@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,7 @@ public class GoogleRoutesClient {
 
     public RouteDto.Response computeRoutes(RouteDto.Request request) {
         Map<String, Object> body = buildBody(request);
+        int intermediateCount = request.intermediates() == null ? 0 : request.intermediates().size();
 
         GoogleResponse googleResponse;
         try {
@@ -64,7 +66,7 @@ public class GoogleRoutesClient {
             throw new RouteException(HttpStatus.NOT_FOUND, "경로를 찾을 수 없습니다. 장소 입력을 확인해 주세요.");
         }
 
-        return toResponse(googleResponse.routes().get(0));
+        return toResponse(googleResponse.routes().get(0), intermediateCount);
     }
 
     private Map<String, Object> buildBody(RouteDto.Request request) {
@@ -75,7 +77,10 @@ public class GoogleRoutesClient {
         List<RouteDto.Waypoint> intermediates = request.intermediates();
         if (intermediates != null && !intermediates.isEmpty()) {
             body.put("intermediates", intermediates.stream().map(this::toGoogleWaypoint).toList());
-            body.put("optimizeWaypointOrder", true);
+            // 경유지가 2개 이상일 때만 방문 순서를 최적화한다.
+            if (intermediates.size() >= 2) {
+                body.put("optimizeWaypointOrder", true);
+            }
         }
 
         body.put("travelMode", "DRIVE");
@@ -94,7 +99,7 @@ public class GoogleRoutesClient {
         return Map.of("address", waypoint.address());
     }
 
-    private RouteDto.Response toResponse(GoogleRoute route) {
+    private RouteDto.Response toResponse(GoogleRoute route, int intermediateCount) {
         List<RouteDto.Leg> legs = route.legs() == null
                 ? List.of()
                 : route.legs().stream()
@@ -111,11 +116,23 @@ public class GoogleRoutesClient {
                 ? parseSeconds(route.duration())
                 : legs.stream().mapToLong(RouteDto.Leg::durationSeconds).sum();
 
-        List<Integer> order = route.optimizedIntermediateWaypointIndex() == null
-                ? List.of()
-                : route.optimizedIntermediateWaypointIndex();
+        List<Integer> order = normalizeOrder(route.optimizedIntermediateWaypointIndex(), intermediateCount);
 
         return new RouteDto.Response(totalDistance, totalDuration, order, legs);
+    }
+
+    /**
+     * Google이 준 방문 순서가 올바르지 않으면(없음, 개수 불일치, 음수 등)
+     * 입력한 경유지 순서 그대로(0, 1, 2, ...)를 돌려준다.
+     */
+    private List<Integer> normalizeOrder(List<Integer> googleOrder, int count) {
+        boolean valid = googleOrder != null
+                && googleOrder.size() == count
+                && googleOrder.stream().allMatch(index -> index != null && index >= 0 && index < count);
+        if (valid) {
+            return googleOrder;
+        }
+        return IntStream.range(0, count).boxed().toList();
     }
 
     /** Google은 시간을 "780s" 형태의 문자열로 준다. */

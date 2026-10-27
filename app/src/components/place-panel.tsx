@@ -1,0 +1,213 @@
+import React from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+
+import type { Place } from '@/lib/api';
+import { formatKm, formatMinutes } from '@/lib/format';
+import { LEG_COLORS, type RouteData } from '@/lib/route';
+
+type Props = {
+  height: number;
+  bottomInset: number;
+  places: Place[];
+  routeData: RouteData | null;
+  inSync: boolean;
+  loading: boolean;
+  error: string | null;
+  canOptimize: boolean;
+  onOptimize: () => void;
+  onClear: () => void;
+  onMove: (index: number, direction: -1 | 1) => void;
+  onRemove: (placeId: string) => void;
+};
+
+function roleLabel(index: number, total: number): string {
+  if (index === 0) return '출발';
+  if (index === total - 1) return '도착';
+  return `경유${index}`;
+}
+
+export function PlacePanel({
+  height,
+  bottomInset,
+  places,
+  routeData,
+  inSync,
+  loading,
+  error,
+  canOptimize,
+  onOptimize,
+  onClear,
+  onMove,
+  onRemove,
+}: Props) {
+  return (
+    <View style={[styles.panel, { height, paddingBottom: bottomInset + 8 }]}>
+      <View style={styles.header}>
+        <Text style={styles.title}>내 일정 ({places.length}곳)</Text>
+        {loading ? (
+          <ActivityIndicator />
+        ) : routeData ? (
+          <Text style={styles.total}>
+            {formatKm(routeData.result.totalDistanceMeters)} ·{' '}
+            {formatMinutes(routeData.result.totalDurationSeconds)}
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={styles.actionRow}>
+        <Pressable
+          style={[styles.action, !canOptimize && styles.disabledButton]}
+          onPress={onOptimize}
+          disabled={!canOptimize || loading}
+        >
+          <Text style={styles.actionText}>최적 순서로 정렬</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.actionOutline, places.length === 0 && styles.disabledButton]}
+          onPress={onClear}
+          disabled={places.length === 0}
+        >
+          <Text style={styles.actionOutlineText}>전체 삭제</Text>
+        </Pressable>
+      </View>
+
+      {places.length >= 2 && !canOptimize && (
+        <Text style={styles.hint}>
+          최적 순서 정렬은 장소가 4곳 이상일 때 사용할 수 있어요.
+        </Text>
+      )}
+
+      {error && <Text style={styles.error}>{error}</Text>}
+
+      {places.length === 0 ? (
+        <Text style={styles.empty}>
+          위 검색창에서 장소를 검색해 하나씩 담아 보세요.
+        </Text>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {places.map((p, i) => {
+            const leg = inSync ? routeData?.result.legs[i] : undefined;
+            const isLast = i === places.length - 1;
+            const badgeColor = isLast ? '#6b7280' : LEG_COLORS[i % LEG_COLORS.length];
+
+            return (
+              <View key={p.placeId} style={styles.row}>
+                <View style={[styles.badge, { backgroundColor: badgeColor }]}>
+                  <Text style={styles.badgeText}>{roleLabel(i, places.length)}</Text>
+                </View>
+                <View style={styles.rowText}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {p.name}
+                  </Text>
+                  <Text style={styles.muted} numberOfLines={1}>
+                    {leg
+                      ? `다음 장소까지 ${formatKm(leg.distanceMeters)} · ${formatMinutes(leg.durationSeconds)}`
+                      : p.address}
+                  </Text>
+                </View>
+                <Pressable
+                  style={styles.iconButton}
+                  onPress={() => onMove(i, -1)}
+                  disabled={i === 0}
+                >
+                  <Text style={[styles.iconText, i === 0 && styles.disabledText]}>▲</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.iconButton}
+                  onPress={() => onMove(i, 1)}
+                  disabled={isLast}
+                >
+                  <Text style={[styles.iconText, isLast && styles.disabledText]}>▼</Text>
+                </Pressable>
+                <Pressable style={styles.iconButton} onPress={() => onRemove(p.placeId)}>
+                  <Text style={styles.removeText}>✕</Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'white',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  title: { fontSize: 17, fontWeight: '700' },
+  total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
+  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+  action: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#1d4ed8',
+  },
+  actionText: { color: 'white', fontSize: 13, fontWeight: '600' },
+  actionOutline: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+  },
+  actionOutlineText: { color: '#374151', fontSize: 13, fontWeight: '600' },
+  disabledButton: { opacity: 0.4 },
+  hint: { fontSize: 12, color: '#6b7280', marginBottom: 4 },
+  empty: { fontSize: 14, color: '#6b7280', paddingTop: 16 },
+  list: { paddingBottom: 8 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e7eb',
+  },
+  badge: {
+    minWidth: 44,
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginRight: 10,
+  },
+  badgeText: { fontSize: 11, fontWeight: '700', color: 'white' },
+  rowText: { flex: 1, paddingRight: 6 },
+  name: { fontSize: 15, fontWeight: '600' },
+  muted: { fontSize: 12, color: '#6b7280' },
+  iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
+  iconText: { fontSize: 14, color: '#374151' },
+  disabledText: { color: '#d1d5db' },
+  removeText: { fontSize: 14, color: '#dc2626' },
+  error: { color: '#dc2626', fontSize: 13, marginBottom: 4 },
+});

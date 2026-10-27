@@ -1,18 +1,36 @@
-import { useRef } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 
-import driveResult from '../data/drive-result.json';
+const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080';
 
 type LatLng = { latitude: number; longitude: number };
+type Place = LatLng & { name: string };
+type Leg = { distanceMeters: number; durationSeconds: number; encodedPolyline: string | null };
+type RouteResult = {
+  totalDistanceMeters: number;
+  totalDurationSeconds: number;
+  optimizedOrder: number[];
+  legs: Leg[];
+};
 
-// drive.json의 intermediates 순서와 같아야 합니다.
-const ORIGIN_NAME = '나하 공항';
-const INTERMEDIATE_NAMES = ['슈리성 공원', '아메리칸 빌리지', '국제거리'];
-const DESTINATION_NAME = '츄라우미 수족관';
+// 테스트용 고정 장소 (장소 검색 기능 구현 후 사용자가 고른 장소로 대체)
+const ORIGIN: Place = { name: '나하 공항', latitude: 26.2065, longitude: 127.646 };
+const DESTINATION: Place = { name: '츄라우미 수족관', latitude: 26.6943, longitude: 127.8779 };
+const INTERMEDIATES: Place[] = [
+  { name: '슈리성 공원', latitude: 26.217, longitude: 127.7195 },
+  { name: '아메리칸 빌리지', latitude: 26.3158, longitude: 127.7567 },
+  { name: '국제거리', latitude: 26.2147, longitude: 127.689 },
+];
+
 const LEG_COLORS = ['#1d4ed8', '#16a34a', '#ea580c', '#9333ea'];
 
-// Google 인코딩 폴리라인을 좌표 배열로 변환
+const toWaypoint = (place: Place) => ({
+  latitude: place.latitude,
+  longitude: place.longitude,
+});
+
+/** Google 인코딩 폴리라인을 좌표 배열로 변환 */
 function decodePolyline(encoded: string): LatLng[] {
   const points: LatLng[] = [];
   let index = 0;
@@ -23,6 +41,7 @@ function decodePolyline(encoded: string): LatLng[] {
     let result = 0;
     let shift = 0;
     let byte: number;
+
     do {
       byte = encoded.charCodeAt(index++) - 63;
       result |= (byte & 0x1f) << shift;
@@ -45,114 +64,194 @@ function decodePolyline(encoded: string): LatLng[] {
 }
 
 function formatMinutes(seconds: number): string {
-  const total = Math.round(seconds / 60);
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return h > 0 ? `${h}시간 ${m}분` : `${m}분`;
+  const totalMinutes = Math.round(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours}시간 ${minutes}분` : `${minutes}분`;
 }
 
-const route = driveResult.routes[0];
-const order: number[] = route.optimizedIntermediateWaypointIndex;
-const stopNames = [
-  ORIGIN_NAME,
-  ...order.map((i) => INTERMEDIATE_NAMES[i]),
-  DESTINATION_NAME,
-];
-
-const legs = route.legs.map((leg) => ({
-  points: decodePolyline(leg.polyline.encodedPolyline),
-  seconds: parseInt(leg.duration, 10),
-  meters: leg.distanceMeters,
-}));
-
-// 각 구간의 시작점과 마지막 구간의 끝점을 정차 위치로 사용
-const stopCoords: LatLng[] = [
-  legs[0].points[0],
-  ...legs.map((leg) => leg.points[leg.points.length - 1]),
-];
-
-const allPoints: LatLng[] = legs.flatMap((leg) => leg.points);
+function formatKm(meters: number): string {
+  return `${(meters / 1000).toFixed(1)}km`;
+}
 
 export default function HomeScreen() {
   const mapRef = useRef<MapView>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [route, setRoute] = useState<RouteResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const fitRoute = () => {
+  // 서버에 경로 요청
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadRoute() {
+      try {
+        const response = await fetch(`${API_URL}/api/routes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            origin: toWaypoint(ORIGIN),
+            destination: toWaypoint(DESTINATION),
+            intermediates: INTERMEDIATES.map(toWaypoint),
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.message ?? `서버 오류 (${response.status})`);
+        }
+        if (!cancelled) setRoute(data as RouteResult);
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.');
+        }
+      }
+    }
+
+    loadRoute();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 구간별 좌표 디코딩
+  const legs = useMemo(
+    () =>
+      route
+        ? route.legs.map((leg) => ({
+            ...leg,
+            points: leg.encodedPolyline ? decodePolyline(leg.encodedPolyline) : [],
+          }))
+        : [],
+    [route],
+  );
+
+  // 최적 순서로 정렬한 방문 장소
+  const stops = useMemo(
+    () =>
+      route
+        ? [ORIGIN, ...route.optimizedOrder.map((i) => INTERMEDIATES[i]), DESTINATION]
+        : [],
+    [route],
+  );
+
+  // 경로 전체가 보이도록 지도 이동
+  useEffect(() => {
+    if (!mapReady || legs.length === 0) return;
+    const allPoints = legs.flatMap((leg) => leg.points);
+    if (allPoints.length === 0) return;
     mapRef.current?.fitToCoordinates(allPoints, {
       edgePadding: { top: 60, right: 40, bottom: 40, left: 40 },
-      animated: false,
+      animated: true,
     });
-  };
+  }, [mapReady, legs]);
 
   return (
     <View style={styles.container}>
-      <MapView ref={mapRef} style={styles.map} onMapReady={fitRoute}>
-        {legs.map((leg, i) => (
+      <MapView
+        ref={mapRef}
+        style={styles.map}
+        initialRegion={{
+          latitude: 26.4,
+          longitude: 127.75,
+          latitudeDelta: 0.8,
+          longitudeDelta: 0.8,
+        }}
+        onMapReady={() => setMapReady(true)}
+      >
+        {legs.map((leg, index) => (
           <Polyline
-            key={`leg-${i}`}
+            key={`leg-${index}`}
             coordinates={leg.points}
-            strokeColor={LEG_COLORS[i % LEG_COLORS.length]}
+            strokeColor={LEG_COLORS[index % LEG_COLORS.length]}
             strokeWidth={5}
           />
         ))}
-        {stopCoords.map((coord, i) => (
+
+        {stops.map((stop, index) => (
           <Marker
-            key={`stop-${i}`}
-            coordinate={coord}
-            title={stopNames[i]}
-            description={i === 0 ? '출발' : i === stopCoords.length - 1 ? '도착' : `경유 ${i}`}
+            key={`stop-${index}`}
+            coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
+            title={stop.name}
           >
             <View style={styles.marker}>
-              <Text style={styles.markerText}>{i + 1}</Text>
+              <Text style={styles.markerText}>{index + 1}</Text>
             </View>
           </Marker>
         ))}
       </MapView>
 
       <View style={styles.panel}>
-        <Text style={styles.title}>
-          총 {(route.distanceMeters / 1000).toFixed(1)}km · {formatMinutes(parseInt(route.duration, 10))}
-        </Text>
-        <ScrollView>
-          {legs.map((leg, i) => (
-            <View key={`row-${i}`} style={styles.row}>
-              <View style={[styles.dot, { backgroundColor: LEG_COLORS[i % LEG_COLORS.length] }]} />
-              <Text style={styles.rowText}>
-                {stopNames[i]} → {stopNames[i + 1]}
-              </Text>
-              <Text style={styles.rowMeta}>
-                {(leg.meters / 1000).toFixed(1)}km · {formatMinutes(leg.seconds)}
-              </Text>
-            </View>
-          ))}
-        </ScrollView>
+        {error ? (
+          <View>
+            <Text style={styles.errorTitle}>경로를 불러오지 못했습니다</Text>
+            <Text style={styles.errorText}>{error}</Text>
+            <Text style={styles.errorText}>
+              서버 실행, 맥 IP 설정(.env), 같은 와이파이 연결을 확인해 주세요.
+            </Text>
+          </View>
+        ) : !route ? (
+          <View style={styles.loading}>
+            <ActivityIndicator />
+            <Text style={styles.loadingText}>서버에서 경로를 가져오는 중...</Text>
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={styles.panelContent}>
+            <Text style={styles.total}>
+              총 {formatKm(route.totalDistanceMeters)} · {formatMinutes(route.totalDurationSeconds)}
+            </Text>
+            {route.legs.map((leg, index) => (
+              <View key={`row-${index}`} style={styles.row}>
+                <View
+                  style={[
+                    styles.colorDot,
+                    { backgroundColor: LEG_COLORS[index % LEG_COLORS.length] },
+                  ]}
+                />
+                <Text style={styles.rowName} numberOfLines={1}>
+                  {stops[index]?.name} → {stops[index + 1]?.name}
+                </Text>
+                <Text style={styles.rowInfo}>
+                  {formatKm(leg.distanceMeters)} · {formatMinutes(leg.durationSeconds)}
+                </Text>
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, backgroundColor: '#ffffff' },
   map: { flex: 1 },
-  panel: {
-    height: 210,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    backgroundColor: '#ffffff',
-  },
-  title: { fontSize: 16, fontWeight: '600', marginBottom: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6 },
-  dot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
-  rowText: { flex: 1, fontSize: 14 },
-  rowMeta: { fontSize: 13, color: '#6b7280' },
   marker: {
     width: 28,
     height: 28,
     borderRadius: 14,
     backgroundColor: '#111827',
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: 2,
     borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   markerText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
+  panel: {
+    height: 250,
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+  },
+  panelContent: { paddingBottom: 110 },
+  total: { fontSize: 18, fontWeight: '700', marginBottom: 10, color: '#111827' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7 },
+  colorDot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
+  rowName: { flex: 1, fontSize: 14, color: '#374151' },
+  rowInfo: { fontSize: 14, color: '#6b7280', marginLeft: 8 },
+  loading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  loadingText: { fontSize: 14, color: '#6b7280' },
+  errorTitle: { fontSize: 16, fontWeight: '700', color: '#b91c1c', marginBottom: 6 },
+  errorText: { fontSize: 13, color: '#4b5563', marginBottom: 4 },
 });

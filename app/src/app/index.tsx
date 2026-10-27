@@ -87,6 +87,7 @@ export default function HomeScreen() {
   const panelTotal = PANEL_HEIGHT + insets.bottom;
 
   const mapRef = useRef<MapView>(null);
+  const inputRef = useRef<TextInput>(null);
   const requestId = useRef(0);
   const skipFetch = useRef(false);
 
@@ -105,11 +106,17 @@ export default function HomeScreen() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
 
+  // ---------- 키보드 ----------
+  const dismissKeyboard = () => {
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+  };
+
   // ---------- 검색 ----------
   const runSearch = async () => {
     const q = query.trim();
     if (!q) return;
-    Keyboard.dismiss();
+    dismissKeyboard();
     setSearching(true);
     setSearchError(null);
     try {
@@ -125,12 +132,14 @@ export default function HomeScreen() {
   };
 
   const closeResults = () => {
+    dismissKeyboard();
     setResults([]);
     setSearched(false);
     setSearchError(null);
   };
 
   const focusPlace = (p: Place) => {
+    dismissKeyboard();
     mapRef.current?.animateToRegion(
       {
         latitude: p.latitude,
@@ -150,8 +159,10 @@ export default function HomeScreen() {
       prev.some((p) => p.placeId === place.placeId) ? prev : [...prev, place],
     );
     setQuery('');
-    closeResults();
-    Keyboard.dismiss();
+    setResults([]);
+    setSearched(false);
+    setSearchError(null);
+    dismissKeyboard();
   };
 
   const removePlace = (placeId: string) => {
@@ -311,6 +322,8 @@ export default function HomeScreen() {
         provider={PROVIDER_GOOGLE}
         mapPadding={{ top: 0, right: 0, bottom: panelTotal, left: 0 }}
         onMapReady={() => setMapReady(true)}
+        onPress={dismissKeyboard}
+        onPanDrag={dismissKeyboard}
         initialRegion={{
           latitude: 26.4,
           longitude: 127.8,
@@ -354,6 +367,7 @@ export default function HomeScreen() {
       >
         <View style={styles.searchRow}>
           <TextInput
+            ref={inputRef}
             style={styles.input}
             value={query}
             onChangeText={setQuery}
@@ -391,6 +405,7 @@ export default function HomeScreen() {
 
             <ScrollView
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               style={styles.dropdownList}
             >
               {results.map((p) => {
@@ -470,12 +485,11 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        {places.length >= 2 &&
-          places.length < MIN_PLACES_FOR_OPTIMIZE && (
-            <Text style={styles.hint}>
-              최적 순서 정렬은 장소가 4곳 이상일 때 사용할 수 있어요.
-            </Text>
-          )}
+        {places.length >= 2 && places.length < MIN_PLACES_FOR_OPTIMIZE && (
+          <Text style={styles.hint}>
+            최적 순서 정렬은 장소가 4곳 이상일 때 사용할 수 있어요.
+          </Text>
+        )}
 
         {routeError && <Text style={styles.error}>{routeError}</Text>}
 
@@ -484,7 +498,11 @@ export default function HomeScreen() {
             위 검색창에서 장소를 검색해 하나씩 담아 보세요.
           </Text>
         ) : (
-          <ScrollView contentContainerStyle={styles.list}>
+          <ScrollView
+            contentContainerStyle={styles.list}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
             {places.map((p, i) => {
               const leg = inSync ? routeData?.result.legs[i] : undefined;
               const isLast = i === places.length - 1;
@@ -522,9 +540,7 @@ export default function HomeScreen() {
                     onPress={() => movePlace(i, 1)}
                     disabled={isLast}
                   >
-                    <Text
-                      style={[styles.iconText, isLast && styles.disabled]}
-                    >
+                    <Text style={[styles.iconText, isLast && styles.disabled]}>
                       ▼
                     </Text>
                   </Pressable>

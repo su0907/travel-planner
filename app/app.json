@@ -1,14 +1,15 @@
 {
   "expo": {
-    "name": "route-test",
-    "slug": "route-test",
+    "name": "travel-planner",
+    "slug": "travel-planner",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "routetest",
+    "scheme": "travelplanner",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.su0907.travelplanner"
     },
     "android": {
       "adaptiveIcon": {

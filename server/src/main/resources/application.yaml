@@ -16,3 +16,7 @@ spring:
 
 server:
   port: 8080
+
+google:
+  routes:
+    base-url: https://routes.googleapis.com

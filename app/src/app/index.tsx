@@ -1,47 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BottomTabInset } from '@/constants/theme';
+import {
+  fetchRoute,
+  searchPlaces,
+  type Place,
+  type RouteResult,
+} from '@/lib/api';
 
 type LatLng = { latitude: number; longitude: number };
-type Place = LatLng & { name: string };
-type Leg = {
-  distanceMeters: number;
-  durationSeconds: number;
-  encodedPolyline: string;
-};
-type RouteResult = {
-  totalDistanceMeters: number;
-  totalDurationSeconds: number;
-  optimizedOrder: number[];
-  legs: Leg[];
-};
+type RouteData = { result: RouteResult; stops: Place[] };
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080';
-const PANEL_HEIGHT = 250;
-const TAB_SPACE = BottomTabInset + 24;
-const PANEL_TOTAL_HEIGHT = PANEL_HEIGHT + TAB_SPACE;
-
-const ORIGIN: Place = { name: '나하 공항', latitude: 26.2065, longitude: 127.646 };
-const DESTINATION: Place = {
-  name: '츄라우미 수족관',
-  latitude: 26.6943,
-  longitude: 127.8779,
-};
-const INTERMEDIATES: Place[] = [
-  { name: '슈리성 공원', latitude: 26.217, longitude: 127.7195 },
-  { name: '아메리칸 빌리지', latitude: 26.3158, longitude: 127.7567 },
-  { name: '국제거리', latitude: 26.2147, longitude: 127.689 },
-];
-
+const PANEL_HEIGHT = 320;
 const LEG_COLORS = ['#1d4ed8', '#16a34a', '#ea580c', '#9333ea'];
+const MIN_PLACES_FOR_OPTIMIZE = 4; // 출발 + 경유 2개 이상 + 도착
 
 function decodePolyline(encoded: string): LatLng[] {
   const points: LatLng[] = [];
@@ -85,65 +68,240 @@ function formatKm(meters: number): string {
   return `${(meters / 1000).toFixed(1)}km`;
 }
 
+function roleLabel(index: number, total: number): string {
+  if (index === 0) return '출발';
+  if (index === total - 1) return '도착';
+  return `경유${index}`;
+}
+
+function buildStops(snapshot: Place[], result: RouteResult): Place[] {
+  const middle = snapshot.slice(1, -1);
+  const ordered = result.optimizedOrder
+    .map((i) => middle[i])
+    .filter((p): p is Place => p !== undefined);
+  return [snapshot[0], ...ordered, snapshot[snapshot.length - 1]];
+}
+
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const panelTotal = PANEL_HEIGHT + insets.bottom;
+
   const mapRef = useRef<MapView>(null);
+  const requestId = useRef(0);
+  const skipFetch = useRef(false);
+
   const [mapReady, setMapReady] = useState(false);
-  const [route, setRoute] = useState<RouteResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
+  // 담은 장소 (목록 순서 = 방문 순서)
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [routeData, setRouteData] = useState<RouteData | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+
+  // 검색
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Place[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searched, setSearched] = useState(false);
+
+  // ---------- 검색 ----------
+  const runSearch = async () => {
+    const q = query.trim();
+    if (!q) return;
+    Keyboard.dismiss();
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const found = await searchPlaces(q);
+      setResults(found);
+      setSearched(true);
+    } catch (e) {
+      setResults([]);
+      setSearchError(e instanceof Error ? e.message : '알 수 없는 오류');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const closeResults = () => {
+    setResults([]);
+    setSearched(false);
+    setSearchError(null);
+  };
+
+  const focusPlace = (p: Place) => {
+    mapRef.current?.animateToRegion(
+      {
+        latitude: p.latitude,
+        longitude: p.longitude,
+        latitudeDelta: 0.05,
+        longitudeDelta: 0.05,
+      },
+      400,
+    );
+  };
+
+  // ---------- 장소 목록 조작 ----------
+  const hasPlace = (placeId: string) => places.some((p) => p.placeId === placeId);
+
+  const addPlace = (place: Place) => {
+    setPlaces((prev) =>
+      prev.some((p) => p.placeId === place.placeId) ? prev : [...prev, place],
+    );
+    setQuery('');
+    closeResults();
+    Keyboard.dismiss();
+  };
+
+  const removePlace = (placeId: string) => {
+    setPlaces((prev) => prev.filter((p) => p.placeId !== placeId));
+  };
+
+  const movePlace = (index: number, direction: -1 | 1) => {
+    setPlaces((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const clearPlaces = () => setPlaces([]);
+
+  // ---------- 경로 계산 (목록 순서 그대로) ----------
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await fetch(`${API_URL}/api/routes`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            origin: { latitude: ORIGIN.latitude, longitude: ORIGIN.longitude },
-            destination: {
-              latitude: DESTINATION.latitude,
-              longitude: DESTINATION.longitude,
-            },
-            intermediates: INTERMEDIATES.map((p) => ({
-              latitude: p.latitude,
-              longitude: p.longitude,
-            })),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.message ?? `서버 오류 (${res.status})`);
-        }
-        setRoute(data as RouteResult);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : '알 수 없는 오류');
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
+    if (skipFetch.current) {
+      skipFetch.current = false;
+      return;
+    }
 
+    const id = ++requestId.current;
+    setRouteData(null);
+    setRouteError(null);
+
+    if (places.length < 2) {
+      setRouteLoading(false);
+      return;
+    }
+
+    setRouteLoading(true);
+    const snapshot = [...places];
+
+    fetchRoute(snapshot, false)
+      .then((result) => {
+        if (id !== requestId.current) return;
+        setRouteData({ result, stops: buildStops(snapshot, result) });
+      })
+      .catch((e) => {
+        if (id !== requestId.current) return;
+        setRouteError(e instanceof Error ? e.message : '알 수 없는 오류');
+      })
+      .finally(() => {
+        if (id === requestId.current) setRouteLoading(false);
+      });
+  }, [places]);
+
+  // ---------- 최적 순서 ----------
+  const optimizeOrder = async () => {
+    if (places.length < MIN_PLACES_FOR_OPTIMIZE) return;
+    const id = ++requestId.current;
+    const snapshot = [...places];
+
+    setRouteLoading(true);
+    setRouteError(null);
+    try {
+      const result = await fetchRoute(snapshot, true);
+      if (id !== requestId.current) return;
+
+      const newOrder = buildStops(snapshot, result);
+      if (newOrder.length !== snapshot.length) {
+        throw new Error('최적 순서를 계산하지 못했습니다.');
+      }
+
+      // 이미 받은 결과를 쓰므로 목록 변경으로 인한 재요청은 건너뛴다.
+      skipFetch.current = true;
+      setPlaces(newOrder);
+      setRouteData({ result, stops: newOrder });
+    } catch (e) {
+      if (id !== requestId.current) return;
+      setRouteError(e instanceof Error ? e.message : '알 수 없는 오류');
+    } finally {
+      if (id === requestId.current) setRouteLoading(false);
+    }
+  };
+
+  // ---------- 지도 표시 ----------
   const decodedLegs = useMemo(
-    () => (route ? route.legs.map((l) => decodePolyline(l.encodedPolyline)) : []),
-    [route],
+    () =>
+      routeData
+        ? routeData.result.legs.map((l) => decodePolyline(l.encodedPolyline))
+        : [],
+    [routeData],
   );
 
-  const stops: Place[] = useMemo(() => {
-    if (!route) return [];
-    const ordered = route.optimizedOrder.map((i) => INTERMEDIATES[i]);
-    return [ORIGIN, ...ordered, DESTINATION];
-  }, [route]);
+  const markers: Place[] = routeData ? routeData.stops : places;
+
+  // 목록과 경로가 일치할 때만 구간 정보를 보여 준다.
+  const inSync =
+    routeData !== null &&
+    routeData.stops.length === places.length &&
+    routeData.stops.every((s, i) => s.placeId === places[i].placeId);
 
   useEffect(() => {
-    if (!mapReady || decodedLegs.length === 0) return;
-    const all = decodedLegs.flat();
-    if (all.length === 0) return;
-    mapRef.current?.fitToCoordinates(all, {
-      edgePadding: { top: 60, right: 40, bottom: 40, left: 40 },
-      animated: true,
-    });
-  }, [mapReady, decodedLegs]);
+    if (!mapReady) return;
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (results.length > 0) {
+      map.fitToCoordinates(
+        results.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+        {
+          edgePadding: { top: 360, right: 40, bottom: 40, left: 40 },
+          animated: true,
+        },
+      );
+      return;
+    }
+
+    if (decodedLegs.length > 0) {
+      const all = decodedLegs.flat();
+      if (all.length > 0) {
+        map.fitToCoordinates(all, {
+          edgePadding: { top: 120, right: 40, bottom: 40, left: 40 },
+          animated: true,
+        });
+      }
+      return;
+    }
+
+    if (places.length === 1) {
+      map.animateToRegion(
+        {
+          latitude: places[0].latitude,
+          longitude: places[0].longitude,
+          latitudeDelta: 0.05,
+          longitudeDelta: 0.05,
+        },
+        400,
+      );
+    } else if (places.length > 1) {
+      map.fitToCoordinates(
+        places.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
+        {
+          edgePadding: { top: 120, right: 40, bottom: 40, left: 40 },
+          animated: true,
+        },
+      );
+    }
+  }, [mapReady, results, decodedLegs, places]);
+
+  const showDropdown =
+    searching ||
+    results.length > 0 ||
+    searchError !== null ||
+    (searched && results.length === 0);
 
   return (
     <View style={styles.container}>
@@ -151,7 +309,7 @@ export default function HomeScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
-        mapPadding={{ top: 0, right: 0, bottom: PANEL_TOTAL_HEIGHT, left: 0 }}
+        mapPadding={{ top: 0, right: 0, bottom: panelTotal, left: 0 }}
         onMapReady={() => setMapReady(true)}
         initialRegion={{
           latitude: 26.4,
@@ -168,53 +326,218 @@ export default function HomeScreen() {
             strokeColor={LEG_COLORS[i % LEG_COLORS.length]}
           />
         ))}
-        {stops.map((p, i) => (
+
+        {markers.map((p, i) => (
           <Marker
-            key={`stop-${i}`}
+            key={`sel-${p.placeId}`}
             coordinate={{ latitude: p.latitude, longitude: p.longitude }}
             title={`${i + 1}. ${p.name}`}
           />
         ))}
+
+        {results
+          .filter((p) => !hasPlace(p.placeId))
+          .map((p) => (
+            <Marker
+              key={`res-${p.placeId}`}
+              coordinate={{ latitude: p.latitude, longitude: p.longitude }}
+              title={p.name}
+              pinColor="blue"
+            />
+          ))}
       </MapView>
 
-      <View style={styles.panel}>
-        {loading && (
-          <View style={styles.center}>
-            <ActivityIndicator />
-            <Text style={styles.muted}>경로 계산 중...</Text>
+      {/* ===== 검색창 + 결과 ===== */}
+      <View
+        style={[styles.searchArea, { top: insets.top + 8 }]}
+        pointerEvents="box-none"
+      >
+        <View style={styles.searchRow}>
+          <TextInput
+            style={styles.input}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="장소 검색 (예: 츄라우미 수족관)"
+            placeholderTextColor="#9ca3af"
+            returnKeyType="search"
+            onSubmitEditing={runSearch}
+            autoCorrect={false}
+          />
+          <Pressable style={styles.searchButton} onPress={runSearch}>
+            <Text style={styles.searchButtonText}>검색</Text>
+          </Pressable>
+        </View>
+
+        {showDropdown && (
+          <View style={styles.dropdown}>
+            <View style={styles.dropdownHeader}>
+              <Text style={styles.dropdownTitle}>검색 결과</Text>
+              <Pressable onPress={closeResults} hitSlop={8}>
+                <Text style={styles.link}>닫기</Text>
+              </Pressable>
+            </View>
+
+            {searching && (
+              <View style={styles.pad}>
+                <ActivityIndicator />
+              </View>
+            )}
+
+            {searchError && <Text style={styles.errorPad}>{searchError}</Text>}
+
+            {!searching && !searchError && searched && results.length === 0 && (
+              <Text style={styles.mutedPad}>검색 결과가 없습니다.</Text>
+            )}
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              style={styles.dropdownList}
+            >
+              {results.map((p) => {
+                const added = hasPlace(p.placeId);
+                return (
+                  <Pressable
+                    key={p.placeId}
+                    style={styles.resultRow}
+                    onPress={() => focusPlace(p)}
+                  >
+                    <View style={styles.resultText}>
+                      <Text style={styles.resultName} numberOfLines={1}>
+                        {p.name}
+                      </Text>
+                      <Text style={styles.muted} numberOfLines={1}>
+                        {p.address}
+                      </Text>
+                    </View>
+                    <Pressable
+                      style={[styles.addButton, added && styles.addButtonDone]}
+                      onPress={() => addPlace(p)}
+                      disabled={added}
+                    >
+                      <Text
+                        style={[styles.addText, added && styles.addTextDone]}
+                      >
+                        {added ? '추가됨' : '추가'}
+                      </Text>
+                    </Pressable>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
         )}
+      </View>
 
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        {route && (
-          <>
+      {/* ===== 하단 패널 ===== */}
+      <View
+        style={[
+          styles.panel,
+          { height: panelTotal, paddingBottom: insets.bottom + 8 },
+        ]}
+      >
+        <View style={styles.panelHeader}>
+          <Text style={styles.panelTitle}>내 일정 ({places.length}곳)</Text>
+          {routeLoading ? (
+            <ActivityIndicator />
+          ) : routeData ? (
             <Text style={styles.total}>
-              총 {formatKm(route.totalDistanceMeters)} ·{' '}
-              {formatMinutes(route.totalDurationSeconds)}
+              {formatKm(routeData.result.totalDistanceMeters)} ·{' '}
+              {formatMinutes(routeData.result.totalDurationSeconds)}
             </Text>
-            <ScrollView contentContainerStyle={styles.list}>
-              {route.legs.map((leg, i) => (
-                <View key={`row-${i}`} style={styles.row}>
-                  <View
-                    style={[
-                      styles.dot,
-                      { backgroundColor: LEG_COLORS[i % LEG_COLORS.length] },
-                    ]}
-                  />
-                  <View style={styles.rowText}>
-                    <Text style={styles.rowTitle}>
-                      {stops[i]?.name} → {stops[i + 1]?.name}
-                    </Text>
-                    <Text style={styles.muted}>
-                      {formatKm(leg.distanceMeters)} ·{' '}
-                      {formatMinutes(leg.durationSeconds)}
+          ) : null}
+        </View>
+
+        <View style={styles.actionRow}>
+          <Pressable
+            style={[
+              styles.actionButton,
+              places.length < MIN_PLACES_FOR_OPTIMIZE && styles.actionDisabled,
+            ]}
+            onPress={optimizeOrder}
+            disabled={places.length < MIN_PLACES_FOR_OPTIMIZE || routeLoading}
+          >
+            <Text style={styles.actionText}>최적 순서로 정렬</Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.actionButtonOutline,
+              places.length === 0 && styles.actionDisabled,
+            ]}
+            onPress={clearPlaces}
+            disabled={places.length === 0}
+          >
+            <Text style={styles.actionOutlineText}>전체 삭제</Text>
+          </Pressable>
+        </View>
+
+        {places.length >= 2 &&
+          places.length < MIN_PLACES_FOR_OPTIMIZE && (
+            <Text style={styles.hint}>
+              최적 순서 정렬은 장소가 4곳 이상일 때 사용할 수 있어요.
+            </Text>
+          )}
+
+        {routeError && <Text style={styles.error}>{routeError}</Text>}
+
+        {places.length === 0 ? (
+          <Text style={styles.emptyText}>
+            위 검색창에서 장소를 검색해 하나씩 담아 보세요.
+          </Text>
+        ) : (
+          <ScrollView contentContainerStyle={styles.list}>
+            {places.map((p, i) => {
+              const leg = inSync ? routeData?.result.legs[i] : undefined;
+              const isLast = i === places.length - 1;
+              const badgeColor = isLast
+                ? '#6b7280'
+                : LEG_COLORS[i % LEG_COLORS.length];
+              return (
+                <View key={p.placeId} style={styles.placeRow}>
+                  <View style={[styles.badge, { backgroundColor: badgeColor }]}>
+                    <Text style={styles.badgeText}>
+                      {roleLabel(i, places.length)}
                     </Text>
                   </View>
+                  <View style={styles.placeText}>
+                    <Text style={styles.placeName} numberOfLines={1}>
+                      {p.name}
+                    </Text>
+                    <Text style={styles.muted} numberOfLines={1}>
+                      {leg
+                        ? `다음 장소까지 ${formatKm(leg.distanceMeters)} · ${formatMinutes(leg.durationSeconds)}`
+                        : p.address}
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={styles.iconButton}
+                    onPress={() => movePlace(i, -1)}
+                    disabled={i === 0}
+                  >
+                    <Text style={[styles.iconText, i === 0 && styles.disabled]}>
+                      ▲
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.iconButton}
+                    onPress={() => movePlace(i, 1)}
+                    disabled={isLast}
+                  >
+                    <Text
+                      style={[styles.iconText, isLast && styles.disabled]}
+                    >
+                      ▼
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.iconButton}
+                    onPress={() => removePlace(p.placeId)}
+                  >
+                    <Text style={styles.removeText}>✕</Text>
+                  </Pressable>
                 </View>
-              ))}
-            </ScrollView>
-          </>
+              );
+            })}
+          </ScrollView>
         )}
       </View>
     </View>
@@ -224,30 +547,147 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   map: { flex: 1 },
+
+  // 검색
+  searchArea: { position: 'absolute', left: 12, right: 12 },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 6,
+  },
+  input: {
+    flex: 1,
+    height: 40,
+    paddingHorizontal: 10,
+    fontSize: 15,
+    color: '#111827',
+  },
+  searchButton: {
+    height: 40,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#1d4ed8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchButtonText: { color: 'white', fontSize: 14, fontWeight: '600' },
+  dropdown: {
+    marginTop: 8,
+    backgroundColor: 'white',
+    borderRadius: 12,
+    maxHeight: 280,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 6,
+  },
+  dropdownHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  dropdownTitle: { fontSize: 14, fontWeight: '700' },
+  dropdownList: { paddingHorizontal: 14 },
+  link: { color: '#6b7280', fontSize: 13 },
+  pad: { padding: 14 },
+  mutedPad: { fontSize: 13, color: '#6b7280', padding: 14 },
+  errorPad: { fontSize: 13, color: '#dc2626', padding: 14 },
+  resultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e7eb',
+  },
+  resultText: { flex: 1, paddingRight: 10 },
+  resultName: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
+  addButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: '#1d4ed8',
+  },
+  addButtonDone: { backgroundColor: '#e5e7eb' },
+  addText: { color: 'white', fontSize: 13, fontWeight: '600' },
+  addTextDone: { color: '#6b7280' },
+
+  // 패널
   panel: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    height: PANEL_TOTAL_HEIGHT,
     backgroundColor: 'white',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: TAB_SPACE,
+    paddingTop: 14,
     shadowColor: '#000',
     shadowOpacity: 0.15,
     shadowRadius: 8,
     elevation: 8,
   },
-  center: { alignItems: 'center', gap: 8, paddingTop: 20 },
-  total: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
+  panelHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  panelTitle: { fontSize: 17, fontWeight: '700' },
+  total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
+  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+  actionButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#1d4ed8',
+  },
+  actionText: { color: 'white', fontSize: 13, fontWeight: '600' },
+  actionButtonOutline: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+  },
+  actionOutlineText: { color: '#374151', fontSize: 13, fontWeight: '600' },
+  actionDisabled: { opacity: 0.4 },
+  hint: { fontSize: 12, color: '#6b7280', marginBottom: 4 },
+  emptyText: { fontSize: 14, color: '#6b7280', paddingTop: 16 },
   list: { paddingBottom: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
-  dot: { width: 12, height: 12, borderRadius: 6, marginRight: 12 },
-  rowText: { flex: 1 },
-  rowTitle: { fontSize: 15, fontWeight: '600' },
-  muted: { fontSize: 13, color: '#6b7280' },
-  error: { color: '#dc2626', fontSize: 14 },
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e7eb',
+  },
+  badge: {
+    minWidth: 44,
+    alignItems: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginRight: 10,
+  },
+  badgeText: { fontSize: 11, fontWeight: '700', color: 'white' },
+  placeText: { flex: 1, paddingRight: 6 },
+  placeName: { fontSize: 15, fontWeight: '600' },
+  iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
+  iconText: { fontSize: 14, color: '#374151' },
+  disabled: { color: '#d1d5db' },
+  removeText: { fontSize: 14, color: '#dc2626' },
+  muted: { fontSize: 12, color: '#6b7280' },
+  error: { color: '#dc2626', fontSize: 13, marginBottom: 4 },
 });

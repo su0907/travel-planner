@@ -24,10 +24,15 @@ public final class RouteDto {
         }
     }
 
+    /**
+     * optimize: true 이면 경유지 방문 순서를 최적화한다(경유지 2개 이상일 때).
+     * 생략하거나 false 이면 전달한 순서 그대로 경로를 계산한다.
+     */
     public record Request(
             @NotNull @Valid Waypoint origin,
             @NotNull @Valid Waypoint destination,
-            @Size(max = 25, message = "경유지는 최대 25개까지 가능합니다.") List<@Valid Waypoint> intermediates) {
+            @Size(max = 25, message = "경유지는 최대 25개까지 가능합니다.") List<@Valid Waypoint> intermediates,
+            Boolean optimize) {
     }
 
     /** 출발지부터 도착지까지 한 구간(leg)의 정보. */
@@ -35,8 +40,9 @@ public final class RouteDto {
     }
 
     /**
-     * optimizedOrder: 입력한 경유지 인덱스를 최적 방문 순서로 나열한 값.
+     * optimizedOrder: 입력한 경유지 인덱스를 방문 순서로 나열한 값.
      * 예) [2, 0, 1] 이면 방문 순서는 경유지 2번 → 0번 → 1번.
+     * 최적화하지 않으면 [0, 1, 2, ...] 그대로 돌려준다.
      */
     public record Response(
             int totalDistanceMeters,

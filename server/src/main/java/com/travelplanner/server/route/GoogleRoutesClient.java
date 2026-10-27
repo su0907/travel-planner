@@ -74,11 +74,13 @@ public class GoogleRoutesClient {
         body.put("origin", toGoogleWaypoint(request.origin()));
         body.put("destination", toGoogleWaypoint(request.destination()));
 
+        boolean optimize = Boolean.TRUE.equals(request.optimize());
+
         List<RouteDto.Waypoint> intermediates = request.intermediates();
         if (intermediates != null && !intermediates.isEmpty()) {
             body.put("intermediates", intermediates.stream().map(this::toGoogleWaypoint).toList());
-            // 경유지가 2개 이상일 때만 방문 순서를 최적화한다.
-            if (intermediates.size() >= 2) {
+            // 요청이 있고 경유지가 2개 이상일 때만 방문 순서를 최적화한다.
+            if (optimize && intermediates.size() >= 2) {
                 body.put("optimizeWaypointOrder", true);
             }
         }

@@ -8,6 +8,8 @@ import {
 } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 
+import { BottomTabInset } from '@/constants/theme';
+
 type LatLng = { latitude: number; longitude: number };
 type Place = LatLng & { name: string };
 type Leg = {
@@ -23,6 +25,9 @@ type RouteResult = {
 };
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080';
+const PANEL_HEIGHT = 250;
+const TAB_SPACE = BottomTabInset + 24;
+const PANEL_TOTAL_HEIGHT = PANEL_HEIGHT + TAB_SPACE;
 
 const ORIGIN: Place = { name: '나하 공항', latitude: 26.2065, longitude: 127.646 };
 const DESTINATION: Place = {
@@ -135,7 +140,7 @@ export default function HomeScreen() {
     const all = decodedLegs.flat();
     if (all.length === 0) return;
     mapRef.current?.fitToCoordinates(all, {
-      edgePadding: { top: 60, right: 40, bottom: 300, left: 40 },
+      edgePadding: { top: 60, right: 40, bottom: 40, left: 40 },
       animated: true,
     });
   }, [mapReady, decodedLegs]);
@@ -146,6 +151,7 @@ export default function HomeScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
+        mapPadding={{ top: 0, right: 0, bottom: PANEL_TOTAL_HEIGHT, left: 0 }}
         onMapReady={() => setMapReady(true)}
         initialRegion={{
           latitude: 26.4,
@@ -223,11 +229,13 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: 250,
+    height: PANEL_TOTAL_HEIGHT,
     backgroundColor: 'white',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: TAB_SPACE,
     shadowColor: '#000',
     shadowOpacity: 0.15,
     shadowRadius: 8,
@@ -235,7 +243,7 @@ const styles = StyleSheet.create({
   },
   center: { alignItems: 'center', gap: 8, paddingTop: 20 },
   total: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
-  list: { paddingBottom: 110 },
+  list: { paddingBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
   dot: { width: 12, height: 12, borderRadius: 6, marginRight: 12 },
   rowText: { flex: 1 },

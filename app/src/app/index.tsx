@@ -5,8 +5,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PlacePanel } from '@/components/place-panel';
 import { SearchBar } from '@/components/search-bar';
+import { TripListModal } from '@/components/trip-list-modal';
 import { useItinerary } from '@/hooks/use-itinerary';
 import { usePlaceSearch } from '@/hooks/use-place-search';
+import { useTripStorage } from '@/hooks/use-trip-storage';
 import type { Place } from '@/lib/api';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
 
@@ -57,6 +59,7 @@ export default function HomeScreen() {
   const { places, routeData } = itinerary;
   const searchState = usePlaceSearch();
   const { results } = searchState;
+  const storage = useTripStorage(itinerary);
 
   /** 좌표들이 한 화면에 들어오도록 맞춘다(과도한 확대 방지). */
   const fitTo = (coords: LatLng[], top: number) => {
@@ -198,10 +201,20 @@ export default function HomeScreen() {
         loading={itinerary.loading}
         error={itinerary.error}
         canOptimize={itinerary.canOptimize}
+        tripTitle={itinerary.tripTitle}
+        saving={storage.saving}
         onOptimize={itinerary.optimizeOrder}
+        onSave={storage.promptSave}
+        onOpenList={storage.openList}
         onClear={itinerary.clearPlaces}
         onMove={itinerary.movePlace}
         onRemove={itinerary.removePlace}
+      />
+
+      <TripListModal
+        visible={storage.listOpen}
+        onClose={storage.closeList}
+        onSelect={storage.loadTrip}
       />
     </View>
   );

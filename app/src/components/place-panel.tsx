@@ -21,7 +21,11 @@ type Props = {
   loading: boolean;
   error: string | null;
   canOptimize: boolean;
+  tripTitle: string | null;
+  saving: boolean;
   onOptimize: () => void;
+  onSave: () => void;
+  onOpenList: () => void;
   onClear: () => void;
   onMove: (index: number, direction: -1 | 1) => void;
   onRemove: (placeId: string) => void;
@@ -42,7 +46,11 @@ export function PlacePanel({
   loading,
   error,
   canOptimize,
+  tripTitle,
+  saving,
   onOptimize,
+  onSave,
+  onOpenList,
   onClear,
   onMove,
   onRemove,
@@ -50,7 +58,14 @@ export function PlacePanel({
   return (
     <View style={[styles.panel, { height, paddingBottom: bottomInset + 8 }]}>
       <View style={styles.header}>
-        <Text style={styles.title}>내 일정 ({places.length}곳)</Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.title}>내 일정 ({places.length}곳)</Text>
+          {tripTitle && (
+            <Text style={styles.savedTitle} numberOfLines={1}>
+              저장됨 · {tripTitle}
+            </Text>
+          )}
+        </View>
         {loading ? (
           <ActivityIndicator />
         ) : routeData ? (
@@ -67,7 +82,17 @@ export function PlacePanel({
           onPress={onOptimize}
           disabled={!canOptimize || loading}
         >
-          <Text style={styles.actionText}>최적 순서로 정렬</Text>
+          <Text style={styles.actionText}>최적 순서</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.action, places.length === 0 && styles.disabledButton]}
+          onPress={onSave}
+          disabled={places.length === 0 || saving}
+        >
+          <Text style={styles.actionText}>{saving ? '저장 중…' : '저장'}</Text>
+        </Pressable>
+        <Pressable style={styles.actionOutline} onPress={onOpenList}>
+          <Text style={styles.actionOutlineText}>불러오기</Text>
         </Pressable>
         <Pressable
           style={[styles.actionOutline, places.length === 0 && styles.disabledButton]}
@@ -80,7 +105,7 @@ export function PlacePanel({
 
       {places.length >= 2 && !canOptimize && (
         <Text style={styles.hint}>
-          최적 순서 정렬은 장소가 4곳 이상일 때 사용할 수 있어요.
+          최적 순서는 장소가 4곳 이상일 때 사용할 수 있어요.
         </Text>
       )}
 
@@ -164,7 +189,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
+  headerLeft: { flex: 1, paddingRight: 8 },
   title: { fontSize: 17, fontWeight: '700' },
+  savedTitle: { fontSize: 12, color: '#16a34a', marginTop: 2 },
   total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
   actionRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
   action: {

@@ -11,6 +11,7 @@ import {
  * 담은 장소 목록(순서 = 방문 순서)과, 그 순서대로 계산한 경로를 관리한다.
  * - 목록이 바뀌면 같은 순서 그대로 경로를 다시 계산한다(optimize=false).
  * - optimizeOrder()를 호출하면 서버가 경유지 순서를 최적화하고 목록 순서도 그에 맞게 바뀐다.
+ * - 저장한 일정과 연결된 경우 tripId/tripTitle을 갖는다(덮어쓰기 저장에 사용).
  */
 export function useItinerary() {
   const requestId = useRef(0);
@@ -20,6 +21,10 @@ export function useItinerary() {
   const [routeData, setRouteData] = useState<RouteData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 저장한 일정과의 연결
+  const [tripId, setTripId] = useState<number | null>(null);
+  const [tripTitle, setTripTitle] = useState<string | null>(null);
 
   // ---------- 목록 조작 ----------
   const hasPlace = useCallback(
@@ -47,7 +52,25 @@ export function useItinerary() {
     });
   }, []);
 
-  const clearPlaces = useCallback(() => setPlaces([]), []);
+  /** 전체 삭제. 저장한 일정과의 연결도 끊는다(다음 저장은 새 일정). */
+  const clearPlaces = useCallback(() => {
+    setPlaces([]);
+    setTripId(null);
+    setTripTitle(null);
+  }, []);
+
+  // ---------- 저장 연결 ----------
+  const markSaved = useCallback((id: number, title: string) => {
+    setTripId(id);
+    setTripTitle(title);
+  }, []);
+
+  /** 저장해 둔 일정을 불러와 목록을 통째로 바꾼다. */
+  const loadPlaces = useCallback((next: Place[], id: number, title: string) => {
+    setPlaces(next);
+    setTripId(id);
+    setTripTitle(title);
+  }, []);
 
   // ---------- 경로 계산 (목록 순서 그대로) ----------
   useEffect(() => {
@@ -129,11 +152,15 @@ export function useItinerary() {
     error,
     inSync,
     canOptimize,
+    tripId,
+    tripTitle,
     hasPlace,
     addPlace,
     removePlace,
     movePlace,
     clearPlaces,
     optimizeOrder,
+    markSaved,
+    loadPlaces,
   };
 }

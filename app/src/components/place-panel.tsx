@@ -37,6 +37,17 @@ function roleLabel(index: number, total: number): string {
   return `경유${index}`;
 }
 
+/** 서버가 구글 경로를 못 구해 대체했을 때 보여 줄 안내 문구. 정상(자동차)이면 null. */
+function routeModeNotice(mode: string): string | null {
+  if (mode === 'ESTIMATED') {
+    return '예상 경로(직선 기준)예요. 이 지역의 도로 경로를 불러오지 못해 거리·시간이 실제와 다를 수 있어요.';
+  }
+  if (mode === 'WALK') {
+    return '자동차 경로를 찾지 못해 도보 경로로 보여 드려요.';
+  }
+  return null;
+}
+
 export function PlacePanel({
   height,
   bottomInset,
@@ -55,6 +66,10 @@ export function PlacePanel({
   onMove,
   onRemove,
 }: Props) {
+  const mode = routeData?.result.mode ?? 'DRIVE';
+  const approx = mode === 'ESTIMATED' ? '약 ' : '';
+  const modeNotice = routeData ? routeModeNotice(mode) : null;
+
   return (
     <View style={[styles.panel, { height, paddingBottom: bottomInset + 8 }]}>
       <View style={styles.header}>
@@ -70,8 +85,7 @@ export function PlacePanel({
           <ActivityIndicator />
         ) : routeData ? (
           <Text style={styles.total}>
-            {formatKm(routeData.result.totalDistanceMeters)} ·{' '}
-            {formatMinutes(routeData.result.totalDurationSeconds)}
+            {`${approx}${formatKm(routeData.result.totalDistanceMeters)} · ${approx}${formatMinutes(routeData.result.totalDurationSeconds)}`}
           </Text>
         ) : null}
       </View>
@@ -109,6 +123,8 @@ export function PlacePanel({
         </Text>
       )}
 
+      {modeNotice && <Text style={styles.notice}>{modeNotice}</Text>}
+
       {error && <Text style={styles.error}>{error}</Text>}
 
       {places.length === 0 ? (
@@ -137,7 +153,7 @@ export function PlacePanel({
                   </Text>
                   <Text style={styles.muted} numberOfLines={1}>
                     {leg
-                      ? `다음 장소까지 ${formatKm(leg.distanceMeters)} · ${formatMinutes(leg.durationSeconds)}`
+                      ? `다음 장소까지 ${approx}${formatKm(leg.distanceMeters)} · ${approx}${formatMinutes(leg.durationSeconds)}`
                       : p.address}
                   </Text>
                 </View>
@@ -211,6 +227,15 @@ const styles = StyleSheet.create({
   actionOutlineText: { color: '#374151', fontSize: 13, fontWeight: '600' },
   disabledButton: { opacity: 0.4 },
   hint: { fontSize: 12, color: '#6b7280', marginBottom: 4 },
+  notice: {
+    fontSize: 12,
+    color: '#b45309',
+    backgroundColor: '#fffbeb',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginBottom: 6,
+  },
   empty: { fontSize: 14, color: '#6b7280', paddingTop: 16 },
   list: { paddingBottom: 8 },
   row: {

@@ -12,11 +12,16 @@ export type Leg = {
   encodedPolyline: string;
 };
 
+/** 경로를 어떻게 얻었는지. DRIVE=자동차, WALK=도보, ESTIMATED=직선 거리 기반 예상. */
+export type RouteMode = 'DRIVE' | 'WALK' | 'ESTIMATED';
+
 export type RouteResult = {
   totalDistanceMeters: number;
   totalDurationSeconds: number;
   optimizedOrder: number[];
   legs: Leg[];
+  /** 서버가 알려 주는 경로 방식. 없으면 DRIVE로 본다. */
+  mode?: RouteMode;
 };
 
 /** 서버가 Place Details로 채워 주는 장소 정보. 조회에 실패하면 name 등이 null. */

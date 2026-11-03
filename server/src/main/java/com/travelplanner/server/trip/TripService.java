@@ -1,5 +1,6 @@
 package com.travelplanner.server.trip;
 
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -14,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TripService {
+
+    private static final String SOURCE_USER = "USER";
 
     private final TripRepository tripRepository;
     private final PlaceDetailsClient placeDetailsClient;
@@ -51,11 +54,21 @@ public class TripService {
                         day.getDayNumber(),
                         day.getStops().stream()
                                 .map(stop -> new TripDto.StopView(
-                                        stop.getOrderIndex(), places.get(stop.getPlaceId())))
+                                        stop.getOrderIndex(),
+                                        places.get(stop.getPlaceId()),
+                                        stop.getDwellMinutes(),
+                                        stop.getArrivalTime(),
+                                        stop.getDepartureTime(),
+                                        stop.isFixed(),
+                                        stop.getSource() == null ? SOURCE_USER : stop.getSource()))
                                 .toList()))
                 .toList();
 
-        return new TripDto.Detail(trip.getId(), trip.getTitle(), trip.getUpdatedAt(), days);
+        return new TripDto.Detail(
+                trip.getId(), trip.getTitle(), trip.getUpdatedAt(),
+                trip.getDestination(), trip.getStartDate(), trip.getTravelMode(),
+                trip.getLodgingPlaceId(), trip.getTimeZone(),
+                days);
     }
 
     // ===== 생성 / 수정 / 삭제 =====
@@ -64,6 +77,7 @@ public class TripService {
     public TripSummary create(TripDto.SaveRequest request) {
         validate(request);
         Trip trip = new Trip(request.title().trim());
+        applyTripInfo(trip, request);
         applyDays(trip, request);
         return toSummary(tripRepository.save(trip));
     }
@@ -73,6 +87,7 @@ public class TripService {
         validate(request);
         Trip trip = tripRepository.findById(id).orElseThrow(() -> notFound(id));
         trip.update(request.title().trim());
+        applyTripInfo(trip, request);
         trip.clearDays();
         tripRepository.flush(); // 기존 일차/장소를 먼저 삭제한 뒤 새로 넣는다.
         applyDays(trip, request);
@@ -90,13 +105,40 @@ public class TripService {
     // ===== 내부 =====
 
     private void validate(TripDto.SaveRequest request) {
+        String timeZone = blankToNull(request.timeZone());
+        if (timeZone != null && !ZoneId.getAvailableZoneIds().contains(timeZone)) {
+            throw badRequest("시간대 형식이 올바르지 않습니다. 예: Asia/Tokyo (" + timeZone + ")");
+        }
+
         Set<Integer> seen = new HashSet<>();
         for (TripDto.DayRequest day : request.days()) {
             if (!seen.add(day.dayNumber())) {
-                throw new TripException(HttpStatus.BAD_REQUEST,
-                        "일차 번호가 중복되었습니다: " + day.dayNumber());
+                throw badRequest("일차 번호가 중복되었습니다: " + day.dayNumber());
+            }
+            if (day.placeIds() == null && day.stops() == null) {
+                throw badRequest(day.dayNumber() + "일차: placeIds 또는 stops 중 하나가 필요합니다.");
+            }
+            if (day.placeIds() != null && day.stops() != null) {
+                throw badRequest(day.dayNumber() + "일차: placeIds 와 stops 는 함께 보낼 수 없습니다.");
+            }
+            if (day.stops() != null) {
+                for (TripDto.StopRequest stop : day.stops()) {
+                    if (stop.arrivalTime() != null && stop.departureTime() != null
+                            && stop.departureTime().isBefore(stop.arrivalTime())) {
+                        throw badRequest(day.dayNumber() + "일차: 출발 시각이 도착 시각보다 빠릅니다.");
+                    }
+                }
             }
         }
+    }
+
+    private void applyTripInfo(Trip trip, TripDto.SaveRequest request) {
+        trip.updateTripInfo(
+                blankToNull(request.destination()),
+                request.startDate(),
+                blankToNull(request.travelMode()),
+                blankToNull(request.lodgingPlaceId()),
+                blankToNull(request.timeZone()));
     }
 
     private void applyDays(Trip trip, TripDto.SaveRequest request) {
@@ -104,9 +146,31 @@ public class TripService {
                 .sorted(Comparator.comparingInt(TripDto.DayRequest::dayNumber))
                 .forEach(dayRequest -> {
                     TripDay day = new TripDay(trip, dayRequest.dayNumber());
-                    dayRequest.placeIds().forEach(day::addStop);
+
+                    List<TripDto.StopRequest> stops = resolveStops(dayRequest);
+                    stops.forEach(stop -> day.addStop(stop.placeId()));
+                    for (int i = 0; i < stops.size(); i++) {
+                        TripDto.StopRequest stop = stops.get(i);
+                        day.getStops().get(i).applyPlan(
+                                stop.dwellMinutes(),
+                                stop.arrivalTime(),
+                                stop.departureTime(),
+                                Boolean.TRUE.equals(stop.fixed()),
+                                stop.source() == null ? SOURCE_USER : stop.source());
+                    }
+
                     trip.addDay(day);
                 });
+    }
+
+    /** stops 가 있으면 그대로, placeIds 만 있으면 장소별 정보가 빈 stops 로 바꾼다. */
+    private List<TripDto.StopRequest> resolveStops(TripDto.DayRequest dayRequest) {
+        if (dayRequest.stops() != null) {
+            return dayRequest.stops();
+        }
+        return dayRequest.placeIds().stream()
+                .map(placeId -> new TripDto.StopRequest(placeId, null, null, null, null, null))
+                .toList();
     }
 
     private TripSummary toSummary(Trip trip) {
@@ -114,6 +178,14 @@ public class TripService {
         return new TripSummary(
                 trip.getId(), trip.getTitle(), trip.getUpdatedAt(),
                 (long) trip.getDays().size(), stopCount);
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private TripException badRequest(String message) {
+        return new TripException(HttpStatus.BAD_REQUEST, message);
     }
 
     private TripException notFound(Long id) {

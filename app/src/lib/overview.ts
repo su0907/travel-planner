@@ -17,7 +17,7 @@ export const DAY_COLORS = [
 ];
 
 /** 일차 사이(전날 마지막 장소 → 다음 날 첫 장소) 이동 구간의 색 */
-export const CONNECTOR_COLOR = '#6b7280';
+export const CONNECTOR_COLOR = '#111827';
 
 export function dayColor(dayIndex: number): string {
   const n = DAY_COLORS.length;

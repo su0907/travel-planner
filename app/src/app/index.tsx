@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -29,8 +29,15 @@ type MapLine = {
   key: string;
   coords: LatLng[];
   color: string;
-  /** 일차 사이 이동처럼 점선으로 그릴 선 */
-  dashed: boolean;
+  /** 일차 사이 이동처럼 눈에 띄어야 하는 선: 아래에 흰 테두리를 깔고 더 굵게 그린다. */
+  emphasized: boolean;
+};
+
+/** 선 위에 띄우는 작은 글자 표시(일차 사이 이동 구간의 "1→2일차") */
+type MapLabel = {
+  key: string;
+  coordinate: LatLng;
+  text: string;
 };
 
 /** 지도에 표시할 장소 하나(전체 보기에서는 일차별 색과 일차 번호가 붙는다) */
@@ -40,6 +47,35 @@ type MapMarker = {
   title: string;
   color?: string;
 };
+
+/** 선을 따라 전체 길이의 절반쯤 되는 지점(선 한가운데). */
+function midpointOf(coords: LatLng[]): LatLng | null {
+  if (coords.length === 0) return null;
+  if (coords.length === 1) return coords[0];
+
+  const lengths: number[] = [];
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const dLat = coords[i].latitude - coords[i - 1].latitude;
+    const dLng = coords[i].longitude - coords[i - 1].longitude;
+    const d = Math.sqrt(dLat * dLat + dLng * dLng);
+    lengths.push(d);
+    total += d;
+  }
+
+  let remaining = total / 2;
+  for (let i = 0; i < lengths.length; i++) {
+    if (remaining <= lengths[i] || i === lengths.length - 1) {
+      const t = lengths[i] === 0 ? 0 : Math.min(1, remaining / lengths[i]);
+      return {
+        latitude: coords[i].latitude + (coords[i + 1].latitude - coords[i].latitude) * t,
+        longitude: coords[i].longitude + (coords[i + 1].longitude - coords[i].longitude) * t,
+      };
+    }
+    remaining -= lengths[i];
+  }
+  return coords[coords.length - 1];
+}
 
 /** 좌표들이 너무 좁은 범위에 모여 있으면, 최소 범위를 보장하도록 가상의 점을 더한다. */
 function withMinSpan(coords: LatLng[]): LatLng[] {
@@ -128,7 +164,7 @@ export default function HomeScreen() {
     [routeData],
   );
 
-  // 지도에 그릴 선: 전체 보기면 일차별 색 경로 + 일차 사이 점선, 아니면 지금 일차의 구간
+  // 지도에 그릴 선: 전체 보기면 일차별 색 경로 + 일차 사이 이동 선, 아니면 지금 일차의 구간
   const lines = useMemo<MapLine[]>(() => {
     if (overview) {
       if (!overviewData) return [];
@@ -139,7 +175,7 @@ export default function HomeScreen() {
             key: `day-${day.dayIndex}-${i}`,
             coords: decodePolyline(leg.encodedPolyline),
             color: dayColor(day.dayIndex),
-            dashed: false,
+            emphasized: false,
           });
         });
       }
@@ -148,7 +184,7 @@ export default function HomeScreen() {
           key: `connector-${i}`,
           coords: decodePolyline(c.leg.encodedPolyline),
           color: CONNECTOR_COLOR,
-          dashed: true,
+          emphasized: true,
         });
       });
       return out;
@@ -157,9 +193,26 @@ export default function HomeScreen() {
       key: `leg-${i}`,
       coords,
       color: LEG_COLORS[i % LEG_COLORS.length],
-      dashed: false,
+      emphasized: false,
     }));
   }, [overview, overviewData, dayLegs]);
+
+  // 일차 사이 이동 구간 한가운데에 "1→2일차" 표시를 붙인다(전체 보기에서만).
+  const connectorLabels = useMemo<MapLabel[]>(() => {
+    if (!overview || !overviewData) return [];
+    const out: MapLabel[] = [];
+    overviewData.connectors.forEach((c, i) => {
+      const middle = midpointOf(decodePolyline(c.leg.encodedPolyline));
+      if (middle) {
+        out.push({
+          key: `connector-label-${i}`,
+          coordinate: middle,
+          text: `${c.fromDay + 1}→${c.toDay + 1}일차`,
+        });
+      }
+    });
+    return out;
+  }, [overview, overviewData]);
 
   // 지도에 표시할 장소: 전체 보기면 모든 일차(일차별 색), 아니면 지금 일차
   const markers = useMemo<MapMarker[]>(() => {
@@ -226,14 +279,33 @@ export default function HomeScreen() {
           longitudeDelta: 0.8,
         }}
       >
+        {/* 일차 사이 이동 선은 흰 테두리 선을 먼저 깔고 그 위에 진한 선을 그려서 지도 위에서 눈에 띄게 한다. */}
+        {lines
+          .filter((line) => line.emphasized)
+          .map((line) => (
+            <Polyline
+              key={`${line.key}-casing`}
+              coordinates={line.coords}
+              strokeWidth={11}
+              strokeColor="white"
+            />
+          ))}
+
         {lines.map((line) => (
           <Polyline
             key={line.key}
             coordinates={line.coords}
-            strokeWidth={line.dashed ? 4 : 5}
+            strokeWidth={line.emphasized ? 6 : 5}
             strokeColor={line.color}
-            lineDashPattern={line.dashed ? [12, 10] : undefined}
           />
+        ))}
+
+        {connectorLabels.map((label) => (
+          <Marker key={label.key} coordinate={label.coordinate} anchor={{ x: 0.5, y: 0.5 }}>
+            <View style={styles.connectorLabel}>
+              <Text style={styles.connectorLabelText}>{label.text}</Text>
+            </View>
+          </Marker>
         ))}
 
         {markers.map((m) => (
@@ -316,4 +388,13 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   map: { flex: 1 },
+  connectorLabel: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: CONNECTOR_COLOR,
+    borderWidth: 2,
+    borderColor: 'white',
+  },
+  connectorLabelText: { color: 'white', fontSize: 12, fontWeight: '700' },
 });

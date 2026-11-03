@@ -9,6 +9,13 @@ import jakarta.validation.constraints.Size;
 
 public final class RouteDto {
 
+    /** 구글 자동차 경로. */
+    public static final String MODE_DRIVE = "DRIVE";
+    /** 자동차 경로를 못 구해 대신 얻은 구글 도보 경로. */
+    public static final String MODE_WALK = "WALK";
+    /** 구글 경로를 못 구해 직선 거리로 계산한 예상 경로. */
+    public static final String MODE_ESTIMATED = "ESTIMATED";
+
     private RouteDto() {
     }
 
@@ -43,11 +50,21 @@ public final class RouteDto {
      * optimizedOrder: 입력한 경유지 인덱스를 방문 순서로 나열한 값.
      * 예) [2, 0, 1] 이면 방문 순서는 경유지 2번 → 0번 → 1번.
      * 최적화하지 않으면 [0, 1, 2, ...] 그대로 돌려준다.
+     *
+     * mode: 이 경로를 어떤 방식으로 얻었는지. DRIVE, WALK, ESTIMATED 중 하나.
+     * ESTIMATED 이면 거리·시간이 직선 거리 기반 추정값이고 polyline 도 직선이다.
      */
     public record Response(
             int totalDistanceMeters,
             long totalDurationSeconds,
             List<Integer> optimizedOrder,
-            List<Leg> legs) {
+            List<Leg> legs,
+            String mode) {
+
+        /** 이전 형태(mode 없음)와 호환. 자동차 경로로 간주한다. */
+        public Response(int totalDistanceMeters, long totalDurationSeconds,
+                        List<Integer> optimizedOrder, List<Leg> legs) {
+            this(totalDistanceMeters, totalDurationSeconds, optimizedOrder, legs, MODE_DRIVE);
+        }
     }
 }

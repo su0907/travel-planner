@@ -6,13 +6,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PlacePanel } from '@/components/place-panel';
 import { SearchBar } from '@/components/search-bar';
 import { TripListModal } from '@/components/trip-list-modal';
+import { useDayActions } from '@/hooks/use-day-actions';
 import { useItinerary } from '@/hooks/use-itinerary';
 import { usePlaceSearch } from '@/hooks/use-place-search';
 import { useTripStorage } from '@/hooks/use-trip-storage';
 import type { Place } from '@/lib/api';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
 
-const PANEL_HEIGHT = 320;
+// 일차 탭이 추가되어 이전(320)보다 조금 높게 잡는다.
+const PANEL_HEIGHT = 360;
 
 // 화면 맞춤 시 보장할 최소 범위(도). 약 0.03도 ≈ 3km. 값이 작을수록 더 확대된다.
 const MIN_SPAN = 0.03;
@@ -60,6 +62,9 @@ export default function HomeScreen() {
   const searchState = usePlaceSearch();
   const { results } = searchState;
   const storage = useTripStorage(itinerary);
+  const dayActions = useDayActions(itinerary);
+
+  const dayCounts = useMemo(() => itinerary.days.map((day) => day.length), [itinerary.days]);
 
   /** 좌표들이 한 화면에 들어오도록 맞춘다(과도한 확대 방지). */
   const fitTo = (coords: LatLng[], top: number) => {
@@ -95,7 +100,7 @@ export default function HomeScreen() {
     searchState.clearResults();
   };
 
-  // ---------- 지도 표시 ----------
+  // ---------- 지도 표시 (지금 보고 있는 일차) ----------
   const decodedLegs = useMemo(
     () =>
       routeData
@@ -199,14 +204,23 @@ export default function HomeScreen() {
         routeData={routeData}
         inSync={itinerary.inSync}
         loading={itinerary.loading}
+        splitting={itinerary.splitting}
         error={itinerary.error}
         canOptimize={itinerary.canOptimize}
         tripTitle={itinerary.tripTitle}
         saving={storage.saving}
+        dayCounts={dayCounts}
+        activeDay={itinerary.activeDay}
+        totalPlaces={itinerary.totalPlaces}
+        onSelectDay={itinerary.selectDay}
+        onAddDay={itinerary.addDay}
+        onRemoveDay={dayActions.confirmRemoveDay}
+        onSplit={dayActions.promptSplit}
+        onMoveToDay={dayActions.promptMoveToDay}
         onOptimize={itinerary.optimizeOrder}
         onSave={storage.promptSave}
         onOpenList={storage.openList}
-        onClear={itinerary.clearPlaces}
+        onClear={dayActions.confirmClear}
         onMove={itinerary.movePlace}
         onRemove={itinerary.removePlace}
       />

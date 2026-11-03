@@ -117,10 +117,36 @@ export async function fetchRoute(
   });
 }
 
-// ===== 일정 저장 (placeId만 저장, 지금은 1일차만 사용) =====
+// ===== 일차 나누기 =====
 
-function toSaveBody(title: string, placeIds: string[]) {
-  return { title, days: [{ dayNumber: 1, placeIds }] };
+/**
+ * 장소들을 가까운 것끼리 dayCount 개의 일차로 나눈다(서버의 균형 K-means).
+ * @returns 일차 순서대로 placeId 목록. 일차 안의 순서는 아직 정해지지 않은 상태.
+ */
+export async function splitPlaces(places: Place[], dayCount: number): Promise<string[][]> {
+  const data = await request<{ days: { dayNumber: number; placeIds: string[] }[] }>(
+    'POST',
+    '/api/cluster',
+    {
+      dayCount,
+      places: places.map((p) => ({
+        placeId: p.placeId,
+        latitude: p.latitude,
+        longitude: p.longitude,
+      })),
+    },
+  );
+  return [...data.days].sort((a, b) => a.dayNumber - b.dayNumber).map((d) => d.placeIds);
+}
+
+// ===== 일정 저장 (placeId만 저장) =====
+
+/** days[0] = 1일차. 일차 번호는 순서대로 1부터 매긴다. */
+function toSaveBody(title: string, days: string[][]) {
+  return {
+    title,
+    days: days.map((placeIds, index) => ({ dayNumber: index + 1, placeIds })),
+  };
 }
 
 export function listTrips(): Promise<TripSummary[]> {
@@ -131,16 +157,12 @@ export function getTrip(id: number): Promise<TripDetail> {
   return request<TripDetail>('GET', `/api/trips/${id}`);
 }
 
-export function createTrip(title: string, placeIds: string[]): Promise<TripSummary> {
-  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, placeIds));
+export function createTrip(title: string, days: string[][]): Promise<TripSummary> {
+  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days));
 }
 
-export function updateTrip(
-  id: number,
-  title: string,
-  placeIds: string[],
-): Promise<TripSummary> {
-  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, placeIds));
+export function updateTrip(id: number, title: string, days: string[][]): Promise<TripSummary> {
+  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days));
 }
 
 export function deleteTrip(id: number): Promise<void> {

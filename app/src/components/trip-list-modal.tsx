@@ -100,7 +100,7 @@ export function TripListModal({ visible, onClose, onSelect }: Props) {
                   {trip.title}
                 </Text>
                 <Text style={styles.muted}>
-                  {trip.stopCount}곳 · {formatDate(trip.updatedAt)}
+                  {trip.dayCount}일 · {trip.stopCount}곳 · {formatDate(trip.updatedAt)}
                 </Text>
               </Pressable>
               <Pressable onPress={() => confirmDelete(trip)} hitSlop={8}>

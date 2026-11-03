@@ -1,0 +1,112 @@
+import type { Place } from '@/lib/api';
+
+/** 일차별 장소 목록. days[0] = 1일차. 항상 1개 이상의 일차(비어 있어도)를 가진다. */
+export type Days = Place[][];
+
+export const MAX_DAYS = 30;
+
+// 아래 함수들은 모두 새 배열을 돌려주고, 바뀌지 않은 일차는 같은 배열(참조)을 그대로 둔다.
+// 바뀐 게 없으면 입력을 그대로 돌려준다. (화면이 불필요하게 다시 계산되지 않도록)
+
+export function totalPlaceCount(days: Days): number {
+  return days.reduce((sum, day) => sum + day.length, 0);
+}
+
+/** 어느 일차에든 이미 담겨 있는지 */
+export function containsPlace(days: Days, placeId: string): boolean {
+  return days.some((day) => day.some((p) => p.placeId === placeId));
+}
+
+/** 일차 번호(0부터)를 범위 안으로 맞춘다. */
+export function clampDay(index: number, days: Days): number {
+  return Math.max(0, Math.min(index, days.length - 1));
+}
+
+function replaceAt<T>(list: T[], index: number, value: T): T[] {
+  const next = [...list];
+  next[index] = value;
+  return next;
+}
+
+/** 한 일차의 장소 목록을 통째로 바꾼다. */
+export function replaceDay(days: Days, dayIndex: number, places: Place[]): Days {
+  if (dayIndex < 0 || dayIndex >= days.length) return days;
+  return replaceAt(days, dayIndex, places);
+}
+
+/** 일차 끝에 장소를 추가한다. 이미 어느 일차에든 있으면 무시한다. */
+export function addPlaceToDay(days: Days, dayIndex: number, place: Place): Days {
+  if (dayIndex < 0 || dayIndex >= days.length) return days;
+  if (containsPlace(days, place.placeId)) return days;
+  return replaceAt(days, dayIndex, [...days[dayIndex], place]);
+}
+
+export function removePlaceFromDay(days: Days, dayIndex: number, placeId: string): Days {
+  const day = days[dayIndex];
+  if (!day || !day.some((p) => p.placeId === placeId)) return days;
+  return replaceAt(
+    days,
+    dayIndex,
+    day.filter((p) => p.placeId !== placeId),
+  );
+}
+
+/** 일차 안에서 장소를 위(-1) 또는 아래(+1)로 한 칸 옮긴다. */
+export function movePlaceInDay(
+  days: Days,
+  dayIndex: number,
+  index: number,
+  direction: -1 | 1,
+): Days {
+  const day = days[dayIndex];
+  if (!day) return days;
+  const target = index + direction;
+  if (index < 0 || index >= day.length || target < 0 || target >= day.length) return days;
+
+  const next = [...day];
+  [next[index], next[target]] = [next[target], next[index]];
+  return replaceAt(days, dayIndex, next);
+}
+
+/** 장소를 다른 일차의 맨 끝으로 옮긴다. */
+export function movePlaceToDay(
+  days: Days,
+  fromIndex: number,
+  placeId: string,
+  toIndex: number,
+): Days {
+  if (fromIndex === toIndex) return days;
+  const from = days[fromIndex];
+  const to = days[toIndex];
+  if (!from || !to) return days;
+
+  const place = from.find((p) => p.placeId === placeId);
+  if (!place) return days;
+
+  const next = [...days];
+  next[fromIndex] = from.filter((p) => p.placeId !== placeId);
+  next[toIndex] = [...to, place];
+  return next;
+}
+
+export function addEmptyDay(days: Days): Days {
+  return days.length >= MAX_DAYS ? days : [...days, []];
+}
+
+/** 일차를 지운다(그 일차의 장소도 함께). 마지막 하나는 지울 수 없다. */
+export function removeDayAt(days: Days, dayIndex: number): Days {
+  if (days.length <= 1 || dayIndex < 0 || dayIndex >= days.length) return days;
+  return days.filter((_, i) => i !== dayIndex);
+}
+
+/** 같은 순서의 장소 목록이면 같은 값. 계산한 경로를 다시 쓰기 위한 키. */
+export function routeKey(places: Place[]): string {
+  return places.map((p) => p.placeId).join('|');
+}
+
+/** 일차 나누기 입력창에 미리 채울 일수. 하루 4곳 안팎을 기본으로 한다. */
+export function suggestDayCount(totalPlaces: number, currentDayCount: number): number {
+  const maxDays = Math.max(1, Math.min(MAX_DAYS, totalPlaces));
+  const wanted = currentDayCount > 1 ? currentDayCount : Math.ceil(totalPlaces / 4);
+  return Math.max(1, Math.min(wanted, maxDays));
+}

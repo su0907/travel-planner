@@ -8,21 +8,35 @@ import {
   View,
 } from 'react-native';
 
+import { DayTabs } from '@/components/day-tabs';
 import type { Place } from '@/lib/api';
+import { MAX_DAYS } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
 import { LEG_COLORS, type RouteData } from '@/lib/route';
 
 type Props = {
   height: number;
   bottomInset: number;
+  /** 지금 보고 있는 일차의 장소 */
   places: Place[];
   routeData: RouteData | null;
   inSync: boolean;
   loading: boolean;
+  splitting: boolean;
   error: string | null;
   canOptimize: boolean;
   tripTitle: string | null;
   saving: boolean;
+  /** 일차별 장소 수 (dayCounts[0] = 1일차) */
+  dayCounts: number[];
+  activeDay: number;
+  /** 모든 일차의 장소 수 합계 */
+  totalPlaces: number;
+  onSelectDay: (index: number) => void;
+  onAddDay: () => void;
+  onRemoveDay: (index: number) => void;
+  onSplit: () => void;
+  onMoveToDay: (placeId: string) => void;
   onOptimize: () => void;
   onSave: () => void;
   onOpenList: () => void;
@@ -55,10 +69,19 @@ export function PlacePanel({
   routeData,
   inSync,
   loading,
+  splitting,
   error,
   canOptimize,
   tripTitle,
   saving,
+  dayCounts,
+  activeDay,
+  totalPlaces,
+  onSelectDay,
+  onAddDay,
+  onRemoveDay,
+  onSplit,
+  onMoveToDay,
   onOptimize,
   onSave,
   onOpenList,
@@ -70,18 +93,24 @@ export function PlacePanel({
   const approx = mode === 'ESTIMATED' ? '약 ' : '';
   const modeNotice = routeData ? routeModeNotice(mode) : null;
 
+  const busy = loading || splitting;
+  const multiDay = dayCounts.length > 1;
+  const nothingToClear = totalPlaces === 0 && dayCounts.length <= 1;
+
   return (
     <View style={[styles.panel, { height, paddingBottom: bottomInset + 8 }]}>
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <Text style={styles.title}>내 일정 ({places.length}곳)</Text>
+          <Text style={styles.title}>
+            내 일정 ({dayCounts.length}일 · {totalPlaces}곳)
+          </Text>
           {tripTitle && (
             <Text style={styles.savedTitle} numberOfLines={1}>
               저장됨 · {tripTitle}
             </Text>
           )}
         </View>
-        {loading ? (
+        {busy ? (
           <ActivityIndicator />
         ) : routeData ? (
           <Text style={styles.total}>
@@ -90,18 +119,41 @@ export function PlacePanel({
         ) : null}
       </View>
 
-      <View style={styles.actionRow}>
+      <DayTabs
+        counts={dayCounts}
+        active={activeDay}
+        canAdd={dayCounts.length < MAX_DAYS}
+        disabled={splitting}
+        onSelect={onSelectDay}
+        onAdd={onAddDay}
+        onRemove={onRemoveDay}
+      />
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.actionScroll}
+        contentContainerStyle={styles.actionRow}
+        keyboardShouldPersistTaps="handled"
+      >
         <Pressable
-          style={[styles.action, !canOptimize && styles.disabledButton]}
+          style={[styles.action, (!canOptimize || busy) && styles.disabledButton]}
           onPress={onOptimize}
-          disabled={!canOptimize || loading}
+          disabled={!canOptimize || busy}
         >
           <Text style={styles.actionText}>최적 순서</Text>
         </Pressable>
         <Pressable
-          style={[styles.action, places.length === 0 && styles.disabledButton]}
+          style={[styles.action, (totalPlaces < 2 || busy) && styles.disabledButton]}
+          onPress={onSplit}
+          disabled={totalPlaces < 2 || busy}
+        >
+          <Text style={styles.actionText}>일차 나누기</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.action, (totalPlaces === 0 || saving) && styles.disabledButton]}
           onPress={onSave}
-          disabled={places.length === 0 || saving}
+          disabled={totalPlaces === 0 || saving}
         >
           <Text style={styles.actionText}>{saving ? '저장 중…' : '저장'}</Text>
         </Pressable>
@@ -109,17 +161,17 @@ export function PlacePanel({
           <Text style={styles.actionOutlineText}>불러오기</Text>
         </Pressable>
         <Pressable
-          style={[styles.actionOutline, places.length === 0 && styles.disabledButton]}
+          style={[styles.actionOutline, nothingToClear && styles.disabledButton]}
           onPress={onClear}
-          disabled={places.length === 0}
+          disabled={nothingToClear}
         >
           <Text style={styles.actionOutlineText}>전체 삭제</Text>
         </Pressable>
-      </View>
+      </ScrollView>
 
       {places.length >= 2 && !canOptimize && (
         <Text style={styles.hint}>
-          최적 순서는 장소가 4곳 이상일 때 사용할 수 있어요.
+          최적 순서는 이 일차에 장소가 4곳 이상일 때 사용할 수 있어요.
         </Text>
       )}
 
@@ -129,7 +181,9 @@ export function PlacePanel({
 
       {places.length === 0 ? (
         <Text style={styles.empty}>
-          위 검색창에서 장소를 검색해 하나씩 담아 보세요.
+          {totalPlaces > 0
+            ? '이 일차에 담은 장소가 없어요. 다른 일차에서 옮기거나 위 검색창에서 담아 보세요.'
+            : '위 검색창에서 장소를 검색해 하나씩 담아 보세요.'}
         </Text>
       ) : (
         <ScrollView
@@ -171,6 +225,11 @@ export function PlacePanel({
                 >
                   <Text style={[styles.iconText, isLast && styles.disabledText]}>▼</Text>
                 </Pressable>
+                {multiDay && (
+                  <Pressable style={styles.iconButton} onPress={() => onMoveToDay(p.placeId)}>
+                    <Text style={styles.moveText}>⇄</Text>
+                  </Pressable>
+                )}
                 <Pressable style={styles.iconButton} onPress={() => onRemove(p.placeId)}>
                   <Text style={styles.removeText}>✕</Text>
                 </Pressable>
@@ -209,7 +268,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '700' },
   savedTitle: { fontSize: 12, color: '#16a34a', marginTop: 2 },
   total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
-  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+  actionScroll: { flexGrow: 0, marginBottom: 6 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   action: {
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -260,6 +320,7 @@ const styles = StyleSheet.create({
   iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
   iconText: { fontSize: 14, color: '#374151' },
   disabledText: { color: '#d1d5db' },
+  moveText: { fontSize: 15, color: '#1d4ed8' },
   removeText: { fontSize: 14, color: '#dc2626' },
   error: { color: '#dc2626', fontSize: 13, marginBottom: 4 },
 });

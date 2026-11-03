@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { fetchRoute, splitPlaces, type Place } from '@/lib/api';
+import { fetchOverview, fetchRoute, splitPlaces, type Place } from '@/lib/api';
 import {
   addEmptyDay,
   addPlaceToDay,
@@ -16,6 +16,7 @@ import {
   totalPlaceCount,
   type Days,
 } from '@/lib/days';
+import { overviewKey, type OverviewData } from '@/lib/overview';
 import {
   buildStops,
   MIN_PLACES_FOR_OPTIMIZE,
@@ -24,6 +25,8 @@ import {
 
 /** 계산해 둔 경로를 몇 개까지 기억할지 */
 const MAX_CACHED_ROUTES = 50;
+/** 계산해 둔 전체 일정 경로를 몇 개까지 기억할지 */
+const MAX_CACHED_OVERVIEWS = 20;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : '알 수 없는 오류';
@@ -36,6 +39,8 @@ function errorMessage(e: unknown): string {
  *   같은 순서로 이미 계산한 정상 경로는 다시 요청하지 않고 재사용한다.
  * - optimizeOrder()는 지금 일차의 경유지 순서를 서버가 최적화하게 한다.
  * - splitIntoDays()는 담은 장소 전체를 가까운 것끼리 묶어 일차를 새로 만든다.
+ * - showOverview()는 모든 일차를 이어서 보는 "전체 일정" 보기로 바꾼다(일차 사이 이동 구간 포함).
+ *   전체 보기에서는 목록을 고칠 수 없고, 일차를 고르면 그 일차 보기로 돌아간다.
  * - 저장한 일정과 연결된 경우 tripId/tripTitle을 갖는다(덮어쓰기 저장에 사용).
  */
 export function useItinerary() {
@@ -43,12 +48,21 @@ export function useItinerary() {
   const skipFetch = useRef(false);
   const routeCache = useRef(new Map<string, RouteData>());
 
+  const overviewRequestId = useRef(0);
+  const overviewCache = useRef(new Map<string, OverviewData>());
+
   const [days, setDays] = useState<Days>([[]]);
   const [activeDayRaw, setActiveDay] = useState(0);
   const [routeData, setRouteData] = useState<RouteData | null>(null);
   const [loading, setLoading] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 전체 일정 보기
+  const [overviewRequested, setOverviewRequested] = useState(false);
+  const [overviewResult, setOverviewResult] = useState<OverviewData | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   // 저장한 일정과의 연결
   const [tripId, setTripId] = useState<number | null>(null);
@@ -58,6 +72,13 @@ export function useItinerary() {
   const places = days[activeDay];
   const totalPlaces = totalPlaceCount(days);
 
+  // 일차가 하나뿐이면 전체 보기가 의미 없으니 자동으로 끈다.
+  const overview = overviewRequested && days.length > 1;
+  const currentOverviewKey = useMemo(() => overviewKey(days), [days]);
+  // 지금 일정과 구성이 같은 결과만 보여 준다(편집 직후의 오래된 결과를 숨긴다).
+  const overviewData =
+    overviewResult !== null && overviewResult.key === currentOverviewKey ? overviewResult : null;
+
   // ---------- 목록 조작 (지금 보고 있는 일차 기준) ----------
   /** 어느 일차에든 담겨 있는지(검색 결과의 "담음" 표시에 사용) */
   const hasPlace = useCallback(
@@ -65,8 +86,12 @@ export function useItinerary() {
     [days],
   );
 
+  /** 지금 일차의 끝에 담는다. 전체 보기 중이면 그 일차 보기로 돌아간다. */
   const addPlace = useCallback(
-    (place: Place) => setDays((prev) => addPlaceToDay(prev, activeDay, place)),
+    (place: Place) => {
+      setOverviewRequested(false);
+      setDays((prev) => addPlaceToDay(prev, activeDay, place));
+    },
     [activeDay],
   );
 
@@ -89,12 +114,20 @@ export function useItinerary() {
   );
 
   // ---------- 일차 조작 ----------
-  const selectDay = useCallback((index: number) => setActiveDay(index), []);
+  /** 일차를 고른다. 전체 보기 중이었다면 그 일차 보기로 돌아간다. */
+  const selectDay = useCallback((index: number) => {
+    setActiveDay(index);
+    setOverviewRequested(false);
+  }, []);
+
+  /** 모든 일차를 이어서 보는 전체 일정 보기로 바꾼다. */
+  const showOverview = useCallback(() => setOverviewRequested(true), []);
 
   const addDay = useCallback(() => {
     if (days.length >= MAX_DAYS) return;
     setDays((prev) => addEmptyDay(prev));
     setActiveDay(days.length);
+    setOverviewRequested(false);
   }, [days.length]);
 
   /** 일차를 지운다(그 일차의 장소도 함께). 마지막 하나는 지울 수 없다. */
@@ -107,6 +140,7 @@ export function useItinerary() {
   const clearAll = useCallback(() => {
     setDays([[]]);
     setActiveDay(0);
+    setOverviewRequested(false);
     setTripId(null);
     setTripTitle(null);
   }, []);
@@ -121,6 +155,7 @@ export function useItinerary() {
   const loadDays = useCallback((next: Days, id: number, title: string) => {
     setDays(next.length > 0 ? next : [[]]);
     setActiveDay(0);
+    setOverviewRequested(false);
     setTripId(id);
     setTripTitle(title);
   }, []);
@@ -209,11 +244,57 @@ export function useItinerary() {
       });
   }, [places, rememberRoute]);
 
+  // ---------- 전체 일정 경로 (모든 일차를 이어서) ----------
+  const rememberOverview = useCallback((data: OverviewData) => {
+    if (data.mode !== 'DRIVE') return;
+    const cache = overviewCache.current;
+    if (cache.size >= MAX_CACHED_OVERVIEWS) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(data.key, data);
+  }, []);
+
+  useEffect(() => {
+    if (!overview) return;
+
+    const id = ++overviewRequestId.current;
+    setOverviewError(null);
+
+    if (totalPlaces < 2) {
+      setOverviewResult(null);
+      setOverviewLoading(false);
+      return;
+    }
+
+    const cached = overviewCache.current.get(currentOverviewKey);
+    if (cached) {
+      setOverviewResult(cached);
+      setOverviewLoading(false);
+      return;
+    }
+
+    setOverviewLoading(true);
+    fetchOverview(days)
+      .then((data) => {
+        if (id !== overviewRequestId.current) return;
+        rememberOverview(data);
+        setOverviewResult(data);
+      })
+      .catch((e) => {
+        if (id !== overviewRequestId.current) return;
+        setOverviewError(errorMessage(e));
+      })
+      .finally(() => {
+        if (id === overviewRequestId.current) setOverviewLoading(false);
+      });
+  }, [overview, days, currentOverviewKey, totalPlaces, rememberOverview]);
+
   // ---------- 최적 순서 (지금 일차) ----------
-  const canOptimize = places.length >= MIN_PLACES_FOR_OPTIMIZE;
+  const canOptimize = !overview && places.length >= MIN_PLACES_FOR_OPTIMIZE;
 
   const optimizeOrder = useCallback(async () => {
-    if (places.length < MIN_PLACES_FOR_OPTIMIZE) return;
+    if (overview || places.length < MIN_PLACES_FOR_OPTIMIZE) return;
     const id = ++requestId.current;
     const dayIndex = activeDay;
     const snapshot = [...places];
@@ -241,7 +322,7 @@ export function useItinerary() {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [places, activeDay, rememberRoute]);
+  }, [overview, places, activeDay, rememberRoute]);
 
   // 목록과 경로가 일치할 때만 구간 정보를 보여 준다.
   const inSync = useMemo(
@@ -264,6 +345,10 @@ export function useItinerary() {
     error,
     inSync,
     canOptimize,
+    overview,
+    overviewData,
+    overviewLoading,
+    overviewError,
     tripId,
     tripTitle,
     hasPlace,
@@ -272,6 +357,7 @@ export function useItinerary() {
     movePlace,
     moveToDay,
     selectDay,
+    showOverview,
     addDay,
     removeDay,
     clearAll,

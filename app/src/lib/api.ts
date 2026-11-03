@@ -1,3 +1,11 @@
+import type { Days } from '@/lib/days';
+import {
+  buildOverview,
+  planChunks,
+  worstMode,
+  type OverviewData,
+} from '@/lib/overview';
+
 export type Place = {
   placeId: string;
   name: string;
@@ -115,6 +123,27 @@ export async function fetchRoute(
     intermediates: middle.map((p) => ({ placeId: p.placeId })),
     optimize,
   });
+}
+
+/**
+ * 모든 일차를 순서대로 이어서 한 번에 경로를 구한다. 일차 사이 이동 구간도 함께 나온다.
+ * 서버는 한 번에 최대 27곳까지만 계산하므로, 그보다 많으면 구간을 나눠(끝 장소 하나를 겹쳐서) 요청한다.
+ */
+export async function fetchOverview(days: Days): Promise<OverviewData> {
+  const sequence = days.flat();
+  if (sequence.length < 2) {
+    throw new Error('전체 일정을 보려면 장소를 2곳 이상 담아 주세요.');
+  }
+
+  const results = await Promise.all(
+    planChunks(sequence.length).map(([start, end]) =>
+      fetchRoute(sequence.slice(start, end + 1), false),
+    ),
+  );
+
+  const legs = results.flatMap((r) => r.legs);
+  const mode = worstMode(results.map((r) => r.mode ?? 'DRIVE'));
+  return buildOverview(days, legs, mode);
 }
 
 // ===== 일차 나누기 =====

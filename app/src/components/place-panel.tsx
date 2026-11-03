@@ -9,18 +9,26 @@ import {
 } from 'react-native';
 
 import { DayTabs } from '@/components/day-tabs';
+import { OverviewList } from '@/components/overview-list';
 import type { Place } from '@/lib/api';
-import { MAX_DAYS } from '@/lib/days';
+import { MAX_DAYS, type Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
+import type { OverviewData } from '@/lib/overview';
 import { LEG_COLORS, type RouteData } from '@/lib/route';
 
 type Props = {
   height: number;
   bottomInset: number;
+  /** 모든 일차의 장소(전체 일정 보기에서 사용) */
+  days: Days;
   /** 지금 보고 있는 일차의 장소 */
   places: Place[];
   routeData: RouteData | null;
   inSync: boolean;
+  /** 전체 일정 보기 중인지 */
+  overview: boolean;
+  /** 전체 일정의 경로. 아직 못 구했으면 null */
+  overviewData: OverviewData | null;
   loading: boolean;
   splitting: boolean;
   error: string | null;
@@ -33,6 +41,7 @@ type Props = {
   /** 모든 일차의 장소 수 합계 */
   totalPlaces: number;
   onSelectDay: (index: number) => void;
+  onSelectOverview: () => void;
   onAddDay: () => void;
   onRemoveDay: (index: number) => void;
   onSplit: () => void;
@@ -65,9 +74,12 @@ function routeModeNotice(mode: string): string | null {
 export function PlacePanel({
   height,
   bottomInset,
+  days,
   places,
   routeData,
   inSync,
+  overview,
+  overviewData,
   loading,
   splitting,
   error,
@@ -78,6 +90,7 @@ export function PlacePanel({
   activeDay,
   totalPlaces,
   onSelectDay,
+  onSelectOverview,
   onAddDay,
   onRemoveDay,
   onSplit,
@@ -89,9 +102,17 @@ export function PlacePanel({
   onMove,
   onRemove,
 }: Props) {
-  const mode = routeData?.result.mode ?? 'DRIVE';
+  // 전체 보기면 전체 경로, 아니면 지금 일차의 경로를 기준으로 합계·안내를 보여 준다.
+  const mode = (overview ? overviewData?.mode : routeData?.result.mode) ?? 'DRIVE';
   const approx = mode === 'ESTIMATED' ? '약 ' : '';
-  const modeNotice = routeData ? routeModeNotice(mode) : null;
+  const hasRoute = overview ? overviewData !== null : routeData !== null;
+  const modeNotice = hasRoute ? routeModeNotice(mode) : null;
+  const totalDistance = overview
+    ? overviewData?.totalDistanceMeters
+    : routeData?.result.totalDistanceMeters;
+  const totalDuration = overview
+    ? overviewData?.totalDurationSeconds
+    : routeData?.result.totalDurationSeconds;
 
   const busy = loading || splitting;
   const multiDay = dayCounts.length > 1;
@@ -112,9 +133,9 @@ export function PlacePanel({
         </View>
         {busy ? (
           <ActivityIndicator />
-        ) : routeData ? (
+        ) : hasRoute && totalDistance !== undefined && totalDuration !== undefined ? (
           <Text style={styles.total}>
-            {`${approx}${formatKm(routeData.result.totalDistanceMeters)} · ${approx}${formatMinutes(routeData.result.totalDurationSeconds)}`}
+            {`${approx}${formatKm(totalDistance)} · ${approx}${formatMinutes(totalDuration)}`}
           </Text>
         ) : null}
       </View>
@@ -122,9 +143,11 @@ export function PlacePanel({
       <DayTabs
         counts={dayCounts}
         active={activeDay}
+        overview={overview}
         canAdd={dayCounts.length < MAX_DAYS}
         disabled={splitting}
         onSelect={onSelectDay}
+        onSelectOverview={onSelectOverview}
         onAdd={onAddDay}
         onRemove={onRemoveDay}
       />
@@ -169,7 +192,13 @@ export function PlacePanel({
         </Pressable>
       </ScrollView>
 
-      {places.length >= 2 && !canOptimize && (
+      {overview && (
+        <Text style={styles.hint}>
+          전체 일정 보기예요. 일차를 누르면 그 일차로 이동해 고칠 수 있어요.
+        </Text>
+      )}
+
+      {!overview && places.length >= 2 && !canOptimize && (
         <Text style={styles.hint}>
           최적 순서는 이 일차에 장소가 4곳 이상일 때 사용할 수 있어요.
         </Text>
@@ -179,7 +208,9 @@ export function PlacePanel({
 
       {error && <Text style={styles.error}>{error}</Text>}
 
-      {places.length === 0 ? (
+      {overview ? (
+        <OverviewList days={days} data={overviewData} onSelectDay={onSelectDay} />
+      ) : places.length === 0 ? (
         <Text style={styles.empty}>
           {totalPlaces > 0
             ? '이 일차에 담은 장소가 없어요. 다른 일차에서 옮기거나 위 검색창에서 담아 보세요.'
@@ -187,6 +218,7 @@ export function PlacePanel({
         </Text>
       ) : (
         <ScrollView
+          style={styles.listScroll}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -268,7 +300,9 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '700' },
   savedTitle: { fontSize: 12, color: '#16a34a', marginTop: 2 },
   total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
-  actionScroll: { flexGrow: 0, marginBottom: 6 },
+  // 버튼 줄도 줄어들지 않게 고정한다. 남는 공간은 아래 장소 목록(listScroll)이 쓴다.
+  actionScroll: { flexGrow: 0, flexShrink: 0, marginBottom: 6 },
+  listScroll: { flex: 1 },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   action: {
     paddingHorizontal: 12,

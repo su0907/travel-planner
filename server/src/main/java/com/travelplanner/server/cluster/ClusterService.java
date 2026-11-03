@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
  * 장소들을 일차별로 나눈다. 외부 API를 부르지 않는 계산이라 호출 비용이 없다.
  *
  * 같은 장소 집합이면 입력 순서가 달라도 같은 결과가 나오도록, 좌표 순으로 정렬한 뒤 고정 시드로 계산한다.
+ * 일차별 장소 수는 같게 맞추지 않고, 하루 최소·최대 한도 안에서 가까운 장소끼리 묶는다.
  */
 @Service
 public class ClusterService {
@@ -30,6 +31,9 @@ public class ClusterService {
         int k = request.dayCount();
 
         validate(places, k);
+        int[] bounds = resolveBounds(n, k, request.minPerDay(), request.maxPerDay());
+        int minSize = bounds[0];
+        int maxSize = bounds[1];
 
         // 입력 순서와 무관한 결과를 위해 (위도, 경도, placeId) 순으로 정렬한 인덱스
         List<Integer> canonical = IntStream.range(0, n).boxed()
@@ -50,7 +54,7 @@ public class ClusterService {
             points[i] = projection.toPlane(place.latitude(), place.longitude());
         }
 
-        BalancedKMeans.Result result = BalancedKMeans.cluster(points, k, SEED, RESTARTS);
+        BalancedKMeans.Result result = BalancedKMeans.cluster(points, k, SEED, RESTARTS, minSize, maxSize);
 
         // 군집별 소속 장소(원래 입력 순서 유지)와 중심
         List<List<Integer>> members = new ArrayList<>();
@@ -91,6 +95,36 @@ public class ClusterService {
                         "같은 장소가 중복되었습니다: " + place.placeId());
             }
         }
+    }
+
+    /**
+     * 하루에 담을 장소 수의 [최소, 최대]를 정한다.
+     * 기본값: 최소 2곳(장소가 일수의 2배보다 적으면 1곳), 최대 올림(장소 수 ÷ 일수 × 1.5).
+     * 직접 지정한 값이 이 장소 수로는 지킬 수 없으면 400으로 알려 준다.
+     */
+    private int[] resolveBounds(int placeCount, int dayCount, Integer requestedMin, Integer requestedMax) {
+        int defaultMin = placeCount >= 2 * dayCount ? 2 : 1;
+        // 올림(1.5 * n / k) 을 정수 계산으로: ceil(3n / 2k)
+        int defaultMax = Math.min(placeCount, (3 * placeCount + 2 * dayCount - 1) / (2 * dayCount));
+
+        int minSize = requestedMin != null ? requestedMin : defaultMin;
+        int maxSize = requestedMax != null ? requestedMax : Math.max(defaultMax, minSize);
+
+        if (minSize > maxSize) {
+            throw new ClusterException(HttpStatus.BAD_REQUEST,
+                    "하루 최소(" + minSize + "곳)가 최대(" + maxSize + "곳)보다 클 수 없습니다.");
+        }
+        if ((long) dayCount * minSize > placeCount) {
+            throw new ClusterException(HttpStatus.BAD_REQUEST,
+                    "하루 최소 " + minSize + "곳이면 " + dayCount + "일에 " + (dayCount * minSize)
+                            + "곳이 필요합니다(현재 " + placeCount + "곳).");
+        }
+        if ((long) dayCount * maxSize < placeCount) {
+            throw new ClusterException(HttpStatus.BAD_REQUEST,
+                    "하루 최대 " + maxSize + "곳이면 " + dayCount + "일에 " + (dayCount * maxSize)
+                            + "곳까지만 담을 수 있습니다(현재 " + placeCount + "곳).");
+        }
+        return new int[] {minSize, maxSize};
     }
 
     /** 기준점에서 가장 가까운 중심부터, 매번 현재 위치에서 가장 가까운 남은 중심으로 이어 간다. */

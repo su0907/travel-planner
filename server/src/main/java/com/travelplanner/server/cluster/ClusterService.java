@@ -1,0 +1,145 @@
+package com.travelplanner.server.cluster;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.IntStream;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+/**
+ * 장소들을 일차별로 나눈다. 외부 API를 부르지 않는 계산이라 호출 비용이 없다.
+ *
+ * 같은 장소 집합이면 입력 순서가 달라도 같은 결과가 나오도록, 좌표 순으로 정렬한 뒤 고정 시드로 계산한다.
+ */
+@Service
+public class ClusterService {
+
+    private static final long SEED = 42L;
+    private static final int RESTARTS = 10;
+
+    /** 지구 반지름(km)로 계산한 위도 1도의 길이. */
+    private static final double KM_PER_DEGREE = Math.PI / 180.0 * 6371.0088;
+
+    public ClusterDto.Response split(ClusterDto.Request request) {
+        List<ClusterDto.Place> places = request.places();
+        int n = places.size();
+        int k = request.dayCount();
+
+        validate(places, k);
+
+        // 입력 순서와 무관한 결과를 위해 (위도, 경도, placeId) 순으로 정렬한 인덱스
+        List<Integer> canonical = IntStream.range(0, n).boxed()
+                .sorted(Comparator
+                        .<Integer>comparingDouble(i -> places.get(i).latitude())
+                        .thenComparingDouble(i -> places.get(i).longitude())
+                        .thenComparing(i -> places.get(i).placeId()))
+                .toList();
+
+        // 위도·경도를 km 단위 평면 좌표로 바꾼다 (평균 위도 기준, 날짜 변경선 처리 포함)
+        double meanLatitude = places.stream().mapToDouble(ClusterDto.Place::latitude).average().orElse(0);
+        double referenceLongitude = places.get(canonical.get(0)).longitude();
+        Projection projection = new Projection(meanLatitude, referenceLongitude);
+
+        double[][] points = new double[n][];
+        for (int i = 0; i < n; i++) {
+            ClusterDto.Place place = places.get(canonical.get(i));
+            points[i] = projection.toPlane(place.latitude(), place.longitude());
+        }
+
+        BalancedKMeans.Result result = BalancedKMeans.cluster(points, k, SEED, RESTARTS);
+
+        // 군집별 소속 장소(원래 입력 순서 유지)와 중심
+        List<List<Integer>> members = new ArrayList<>();
+        for (int c = 0; c < k; c++) {
+            members.add(new ArrayList<>());
+        }
+        for (int i = 0; i < n; i++) {
+            members.get(result.assignment()[i]).add(canonical.get(i));
+        }
+        members.forEach(list -> list.sort(Integer::compareTo));
+        double[][] centers = BalancedKMeans.mean(points, result.assignment(), k);
+
+        // 일차 순서: 기준점(숙소, 없으면 첫 번째 장소)에서 가까운 묶음부터 차례로 이어 간다
+        double[] start = request.lodging() != null
+                ? projection.toPlane(request.lodging().latitude(), request.lodging().longitude())
+                : projection.toPlane(places.get(0).latitude(), places.get(0).longitude());
+        List<Integer> dayOrder = orderByNearestChain(centers, start);
+
+        List<ClusterDto.Day> days = new ArrayList<>();
+        for (int d = 0; d < dayOrder.size(); d++) {
+            List<String> placeIds = members.get(dayOrder.get(d)).stream()
+                    .map(index -> places.get(index).placeId())
+                    .toList();
+            days.add(new ClusterDto.Day(d + 1, placeIds));
+        }
+        return new ClusterDto.Response(days, result.explainedRatio());
+    }
+
+    private void validate(List<ClusterDto.Place> places, int dayCount) {
+        if (dayCount > places.size()) {
+            throw new ClusterException(HttpStatus.BAD_REQUEST,
+                    "일수(" + dayCount + ")가 장소 수(" + places.size() + ")보다 많습니다.");
+        }
+        Set<String> seen = new HashSet<>();
+        for (ClusterDto.Place place : places) {
+            if (!seen.add(place.placeId())) {
+                throw new ClusterException(HttpStatus.BAD_REQUEST,
+                        "같은 장소가 중복되었습니다: " + place.placeId());
+            }
+        }
+    }
+
+    /** 기준점에서 가장 가까운 중심부터, 매번 현재 위치에서 가장 가까운 남은 중심으로 이어 간다. */
+    private List<Integer> orderByNearestChain(double[][] centers, double[] start) {
+        List<Integer> remaining = new ArrayList<>(IntStream.range(0, centers.length).boxed().toList());
+        List<Integer> order = new ArrayList<>();
+        double[] current = start;
+        while (!remaining.isEmpty()) {
+            final double[] from = current;
+            int next = remaining.stream()
+                    .min(Comparator
+                            .<Integer>comparingDouble(c -> BalancedKMeans.squaredDistance(from, centers[c]))
+                            .thenComparingInt(c -> c))
+                    .orElseThrow();
+            order.add(next);
+            remaining.remove(Integer.valueOf(next));
+            current = centers[next];
+        }
+        return order;
+    }
+
+    /** 위도·경도를 km 단위 평면 좌표로 바꾼다. 도시·지역 규모에서 충분히 정확하다. */
+    private static final class Projection {
+
+        private final double meanLatitude;
+        private final double referenceLongitude;
+        private final double kmPerDegreeLongitude;
+
+        Projection(double meanLatitude, double referenceLongitude) {
+            this.meanLatitude = meanLatitude;
+            this.referenceLongitude = referenceLongitude;
+            this.kmPerDegreeLongitude = KM_PER_DEGREE * Math.cos(Math.toRadians(meanLatitude));
+        }
+
+        double[] toPlane(double latitude, double longitude) {
+            double dLongitude = wrapDegrees(longitude - referenceLongitude);
+            return new double[] {dLongitude * kmPerDegreeLongitude, (latitude - meanLatitude) * KM_PER_DEGREE};
+        }
+
+        /** 경도 차이를 (-180, 180] 범위로 맞춘다. 날짜 변경선(±180도)을 가로지르는 경우를 위해서다. */
+        private static double wrapDegrees(double degrees) {
+            double wrapped = degrees;
+            while (wrapped > 180) {
+                wrapped -= 360;
+            }
+            while (wrapped <= -180) {
+                wrapped += 360;
+            }
+            return wrapped;
+        }
+    }
+}

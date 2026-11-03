@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PlacePanel } from '@/components/place-panel';
+import { PlacePanel, type PanelHeights, type PanelSnap } from '@/components/place-panel';
 import { SearchBar } from '@/components/search-bar';
 import { TripListModal } from '@/components/trip-list-modal';
 import { useDayActions } from '@/hooks/use-day-actions';
@@ -14,8 +14,13 @@ import type { Place } from '@/lib/api';
 import { CONNECTOR_COLOR, dayColor } from '@/lib/overview';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
 
-// 일차 탭이 추가되어 이전(320)보다 조금 높게 잡는다.
+// 하단 패널의 단계별 높이(안전 영역 제외).
+// 접힘: 손잡이와 요약 줄만 / 중간: 평소 / 펼침: 화면의 일부(아래 계산 참고)
+const COLLAPSED_HEIGHT = 72;
 const PANEL_HEIGHT = 360;
+const EXPANDED_RATIO = 0.72;
+// 펼쳤을 때도 위쪽 검색창은 가리지 않도록 남겨 두는 높이(안전 영역 제외)
+const SEARCH_BAR_SPACE = 130;
 
 // 화면 맞춤 시 보장할 최소 범위(도). 약 0.03도 ≈ 3km. 값이 작을수록 더 확대된다.
 const MIN_SPAN = 0.03;
@@ -106,7 +111,23 @@ function withMinSpan(coords: LatLng[]): LatLng[] {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const panelTotal = PANEL_HEIGHT + insets.bottom;
+  const { height: windowHeight } = useWindowDimensions();
+
+  const [snap, setSnap] = useState<PanelSnap>('mid');
+  const heights = useMemo<PanelHeights>(() => {
+    const collapsed = COLLAPSED_HEIGHT + insets.bottom;
+    const mid = PANEL_HEIGHT + insets.bottom;
+    const roomy = Math.round(windowHeight * EXPANDED_RATIO);
+    const limit = windowHeight - insets.top - SEARCH_BAR_SPACE;
+    // 아무리 작은 화면이어도 중간보다는 낮아지지 않게 한다.
+    const expanded = Math.max(mid, Math.min(roomy, limit));
+    return { collapsed, mid, expanded };
+  }, [insets.bottom, insets.top, windowHeight]);
+
+  /** 접혀 있으면 중간으로 올린다. 이미 펼쳐져 있으면 그대로 둔다. */
+  const revealPanel = () => setSnap((current) => (current === 'collapsed' ? 'mid' : current));
+  /** 지도를 보려는 동작이면 내려서 지도를 넓게 보여 준다. */
+  const collapsePanel = () => setSnap('collapsed');
 
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -119,6 +140,20 @@ export default function HomeScreen() {
   const dayActions = useDayActions(itinerary);
 
   const dayCounts = useMemo(() => days.map((day) => day.length), [days]);
+
+  // 일차 나누기가 시작되면 결과를 볼 수 있게 패널을 올린다.
+  useEffect(() => {
+    if (itinerary.splitting) {
+      setSnap((current) => (current === 'collapsed' ? 'mid' : current));
+    }
+  }, [itinerary.splitting]);
+
+  // 검색 결과 목록이 위쪽에 뜨므로, 패널이 펼쳐져 있으면 중간으로 내려 겹치지 않게 한다.
+  useEffect(() => {
+    if (results.length > 0) {
+      setSnap((current) => (current === 'expanded' ? 'mid' : current));
+    }
+  }, [results]);
 
   /** 좌표들이 한 화면에 들어오도록 맞춘다(과도한 확대 방지). */
   const fitTo = (coords: LatLng[], top: number) => {
@@ -268,9 +303,12 @@ export default function HomeScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
-        mapPadding={{ top: 0, right: 0, bottom: panelTotal, left: 0 }}
+        mapPadding={{ top: 0, right: 0, bottom: Math.min(heights[snap], heights.mid), left: 0 }}
         onMapReady={() => setMapReady(true)}
-        onPress={Keyboard.dismiss}
+        onPress={() => {
+          Keyboard.dismiss();
+          collapsePanel();
+        }}
         onPanDrag={Keyboard.dismiss}
         initialRegion={{
           latitude: 26.4,
@@ -314,6 +352,7 @@ export default function HomeScreen() {
             coordinate={{ latitude: m.place.latitude, longitude: m.place.longitude }}
             title={m.title}
             pinColor={m.color}
+            onPress={collapsePanel}
           />
         ))}
 
@@ -345,7 +384,9 @@ export default function HomeScreen() {
       />
 
       <PlacePanel
-        height={panelTotal}
+        snap={snap}
+        heights={heights}
+        onSnapChange={setSnap}
         bottomInset={insets.bottom}
         days={days}
         places={places}
@@ -363,12 +404,18 @@ export default function HomeScreen() {
         activeDay={itinerary.activeDay}
         totalPlaces={itinerary.totalPlaces}
         onSelectDay={itinerary.selectDay}
-        onSelectOverview={itinerary.showOverview}
+        onSelectOverview={() => {
+          itinerary.showOverview();
+          revealPanel();
+        }}
         onAddDay={itinerary.addDay}
         onRemoveDay={dayActions.confirmRemoveDay}
         onSplit={dayActions.promptSplit}
         onMoveToDay={dayActions.promptMoveToDay}
-        onOptimize={itinerary.optimizeOrder}
+        onOptimize={() => {
+          revealPanel();
+          itinerary.optimizeOrder();
+        }}
         onSave={storage.promptSave}
         onOpenList={storage.openList}
         onClear={dayActions.confirmClear}

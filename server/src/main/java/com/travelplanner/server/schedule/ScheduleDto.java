@@ -80,6 +80,7 @@ public final class ScheduleDto {
      * status: OPEN(영업 중) / CLOSES_DURING_VISIT(머무는 중에 마감) / CLOSED(영업 안 함) / UNKNOWN(정보 없음).
      * date, arrivalTime, departureTime: 목적지 현지 날짜·시각. 늦게까지 이어지면 date 가 다음 날이 될 수 있다.
      * hoursText: 도착한 날의 영업시간. 예) "09:00~18:00", "휴무", "24시간 영업". 정보가 없으면 null.
+     * weeklyHours: 월~일 요일별 영업시간(7개). 예) "월 09:00~18:00". 정보가 없으면 null.
      * minutesUntilClose: 도착 시각부터 마감까지 남은 분. 24시간 영업이거나 모르면 null.
      */
     public record StopResult(
@@ -90,6 +91,7 @@ public final class ScheduleDto {
             String departureTime,
             String status,
             String hoursText,
+            List<String> weeklyHours,
             Integer minutesUntilClose,
             String message) {
     }

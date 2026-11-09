@@ -208,22 +208,23 @@ public class ScheduleService {
 
         if (info == null || info.isEmpty()) {
             return stopResult(placeId, null, date, arrivalText, departureText,
-                    ScheduleDto.STATUS_UNKNOWN, null, null, "영업시간 정보를 불러오지 못했어요.");
+                    ScheduleDto.STATUS_UNKNOWN, null, null, null, "영업시간 정보를 불러오지 못했어요.");
         }
 
         OpeningHoursClient.PlaceHours place = info.get();
+        List<String> weekly = place.hours() == null ? null : place.hours().describeWeek();
         String status = place.businessStatus();
         if ("CLOSED_PERMANENTLY".equals(status)) {
             return stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_CLOSED, null, null, "폐업한 장소예요.");
+                    ScheduleDto.STATUS_CLOSED, null, weekly, null, "폐업한 장소예요.");
         }
         if ("CLOSED_TEMPORARILY".equals(status)) {
             return stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_CLOSED, null, null, "임시 휴업 중인 장소예요.");
+                    ScheduleDto.STATUS_CLOSED, null, weekly, null, "임시 휴업 중인 장소예요.");
         }
         if (place.hours() == null) {
             return stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_UNKNOWN, null, null, "영업시간 정보가 없어요.");
+                    ScheduleDto.STATUS_UNKNOWN, null, null, null, "영업시간 정보가 없어요.");
         }
 
         String hoursText = place.hours().describe(arrival.getDayOfWeek());
@@ -232,20 +233,21 @@ public class ScheduleService {
 
         return switch (check.status()) {
             case OPEN -> stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_OPEN, hoursText, check.minutesUntilClose(), "영업 중이에요.");
+                    ScheduleDto.STATUS_OPEN, hoursText, weekly, check.minutesUntilClose(), "영업 중이에요.");
             case CLOSES_DURING_VISIT -> stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_CLOSES_DURING_VISIT, hoursText, check.minutesUntilClose(),
+                    ScheduleDto.STATUS_CLOSES_DURING_VISIT, hoursText, weekly, check.minutesUntilClose(),
                     "머무는 중에 문을 닫아요. 도착 후 " + check.minutesUntilClose() + "분 뒤 마감이에요.");
             case CLOSED -> stopResult(placeId, place.name(), date, arrivalText, departureText,
-                    ScheduleDto.STATUS_CLOSED, hoursText, 0, "이 시간에는 영업하지 않아요.");
+                    ScheduleDto.STATUS_CLOSED, hoursText, weekly, 0, "이 시간에는 영업하지 않아요.");
         };
     }
 
     private ScheduleDto.StopResult stopResult(
             String placeId, String name, String date, String arrivalTime, String departureTime,
-            String status, String hoursText, Integer minutesUntilClose, String message) {
+            String status, String hoursText, List<String> weeklyHours, Integer minutesUntilClose, String message) {
         return new ScheduleDto.StopResult(
-                placeId, name, date, arrivalTime, departureTime, status, hoursText, minutesUntilClose, message);
+                placeId, name, date, arrivalTime, departureTime, status, hoursText, weeklyHours,
+                minutesUntilClose, message);
     }
 
     private ScheduleDto.Summary summarize(List<ScheduleDto.DayResult> days) {

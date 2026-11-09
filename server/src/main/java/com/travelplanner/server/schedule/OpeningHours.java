@@ -1,6 +1,7 @@
 package com.travelplanner.server.schedule;
 
 import java.time.DayOfWeek;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -185,6 +186,15 @@ final class OpeningHours {
             parts.add(clock(interval.start() % MINUTES_PER_DAY) + "~" + close);
         }
         return parts.isEmpty() ? "휴무" : String.join(", ", parts);
+    }
+
+    /** 월요일부터 일요일까지 요일별 영업시간. 예: ["월 09:00~18:00", ..., "일 휴무"] */
+    List<String> describeWeek() {
+        List<String> week = new ArrayList<>();
+        for (DayOfWeek day : DayOfWeek.values()) {
+            week.add(day.getDisplayName(TextStyle.SHORT, Locale.KOREAN) + " " + describe(day));
+        }
+        return week;
     }
 
     private static String clock(int minuteOfDay) {

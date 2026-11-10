@@ -68,6 +68,7 @@ public class TripService {
                 trip.getId(), trip.getTitle(), trip.getUpdatedAt(),
                 trip.getDestination(), trip.getStartDate(), trip.getTravelMode(),
                 trip.getLodgingPlaceId(), trip.getTimeZone(),
+                trip.getArrivalTime(), trip.getDepartureTime(),
                 days);
     }
 
@@ -138,7 +139,9 @@ public class TripService {
                 request.startDate(),
                 blankToNull(request.travelMode()),
                 blankToNull(request.lodgingPlaceId()),
-                blankToNull(request.timeZone()));
+                blankToNull(request.timeZone()),
+                request.arrivalTime(),
+                request.departureTime());
     }
 
     private void applyDays(Trip trip, TripDto.SaveRequest request) {

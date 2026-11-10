@@ -46,7 +46,11 @@ public final class TripDto {
             String lodgingPlaceId,
 
             @Size(max = 64, message = "시간대가 너무 깁니다.")
-            String timeZone) {
+            String timeZone,
+
+            LocalTime arrivalTime,
+
+            LocalTime departureTime) {
     }
 
     /**
@@ -115,6 +119,8 @@ public final class TripDto {
             String travelMode,
             String lodgingPlaceId,
             String timeZone,
+            LocalTime arrivalTime,
+            LocalTime departureTime,
             List<DayView> days) {
     }
 }

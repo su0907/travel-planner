@@ -2,6 +2,7 @@ package com.travelplanner.server.trip;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -54,6 +55,15 @@ public class Trip {
     @Column(length = 64)
     private String timeZone;
 
+    /**
+     * 1일차에 공항에 도착하는 시각(목적지 현지). 비어 있으면 1일차도 다른 날처럼 시작한다.
+     * 여행 종료 날짜는 저장하지 않는다. 시작 날짜와 일차 수로 계산한다.
+     */
+    private LocalTime arrivalTime;
+
+    /** 마지막 날 공항에서 출발하는 시각(목적지 현지). 비어 있으면 마지막 날도 제한이 없다. */
+    private LocalTime departureTime;
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -83,12 +93,15 @@ public class Trip {
 
     /** 여행 기본 정보를 통째로 바꾼다. 값이 null 이면 해당 정보를 비운다. */
     public void updateTripInfo(String destination, LocalDate startDate, String travelMode,
-                               String lodgingPlaceId, String timeZone) {
+                               String lodgingPlaceId, String timeZone,
+                               LocalTime arrivalTime, LocalTime departureTime) {
         this.destination = destination;
         this.startDate = startDate;
         this.travelMode = travelMode;
         this.lodgingPlaceId = lodgingPlaceId;
         this.timeZone = timeZone;
+        this.arrivalTime = arrivalTime;
+        this.departureTime = departureTime;
     }
 
     public void addDay(TripDay day) {

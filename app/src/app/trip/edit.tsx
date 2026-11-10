@@ -1,33 +1,47 @@
+import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PlacePanel, type PanelHeights, type PanelSnap } from '@/components/place-panel';
 import { SearchBar } from '@/components/search-bar';
 import { TripListModal } from '@/components/trip-list-modal';
+import { TripSettingsModal, type TripSettings } from '@/components/trip-settings-modal';
+import { useTrip } from '@/hooks/trip-context';
 import { useDayActions } from '@/hooks/use-day-actions';
-import { useItinerary } from '@/hooks/use-itinerary';
 import { usePlaceSearch } from '@/hooks/use-place-search';
+import { useScheduleCheck } from '@/hooks/use-schedule-check';
 import { useTripStorage } from '@/hooks/use-trip-storage';
 import type { Place } from '@/lib/api';
+import { regionFor } from '@/lib/cities';
 import { CONNECTOR_COLOR, dayColor } from '@/lib/overview';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
 
 // 하단 패널의 단계별 높이(안전 영역 제외).
 // 접힘: 손잡이와 요약 줄만 / 중간: 평소 / 펼침: 화면의 일부(아래 계산 참고)
 const COLLAPSED_HEIGHT = 72;
-const PANEL_HEIGHT = 360;
+const PANEL_HEIGHT = 400;
 const EXPANDED_RATIO = 0.72;
-// 펼쳤을 때도 위쪽 검색창은 가리지 않도록 남겨 두는 높이(안전 영역 제외)
-const SEARCH_BAR_SPACE = 130;
+// 위쪽의 뒤로 가기 줄 높이(안전 영역 제외). 검색창은 이 줄 아래에 놓인다.
+const TOP_BAR_HEIGHT = 48;
+// 펼쳤을 때도 위쪽 뒤로 가기 줄과 검색창은 가리지 않도록 남겨 두는 높이(안전 영역 제외)
+const SEARCH_BAR_SPACE = 130 + TOP_BAR_HEIGHT;
 
 // 화면 맞춤 시 보장할 최소 범위(도). 약 0.03도 ≈ 3km. 값이 작을수록 더 확대된다.
 const MIN_SPAN = 0.03;
 
 // 검색 결과 목록이 위쪽을 가리므로, 결과를 맞출 때는 위쪽 여백을 더 준다.
-const TOP_PADDING_RESULTS = 360;
-const TOP_PADDING_DEFAULT = 120;
+const TOP_PADDING_RESULTS = 360 + TOP_BAR_HEIGHT;
+const TOP_PADDING_DEFAULT = 120 + TOP_BAR_HEIGHT;
 
 /** 지도에 그릴 선 하나 */
 type MapLine = {
@@ -111,6 +125,7 @@ function withMinSpan(coords: LatLng[]): LatLng[] {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { height: windowHeight } = useWindowDimensions();
 
   const [snap, setSnap] = useState<PanelSnap>('mid');
@@ -132,12 +147,64 @@ export default function HomeScreen() {
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  const itinerary = useItinerary();
+  const itinerary = useTrip();
   const { days, places, routeData, overview, overviewData } = itinerary;
   const searchState = usePlaceSearch();
   const { results } = searchState;
   const storage = useTripStorage(itinerary);
   const dayActions = useDayActions(itinerary);
+  const hours = useScheduleCheck(days, itinerary.startDate, itinerary.dayStartTime);
+
+  // 여행 설정 창. 영업시간 확인을 하려는데 날짜가 없어서 열렸으면, 저장하자마자 확인한다.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const checkAfterSettings = useRef(false);
+
+  const handleCheckHours = () => {
+    revealPanel();
+    if (itinerary.startDate === null) {
+      checkAfterSettings.current = true;
+      setSettingsOpen(true);
+      return;
+    }
+    void hours.check();
+  };
+
+  const handleSaveSettings = (settings: TripSettings) => {
+    const moved = itinerary.applyTripSettings(settings);
+    setSettingsOpen(false);
+    if (moved > 0) {
+      Alert.alert(
+        '일차를 줄였어요',
+        `없어지는 일차의 ${moved}곳을 마지막 일차에 합쳤어요. 필요하면 일차 나누기로 다시 나눠 보세요.`,
+      );
+    }
+    if (checkAfterSettings.current) {
+      checkAfterSettings.current = false;
+      void hours.check({ startDate: settings.startDate, dayStartTime: settings.dayStartTime });
+    }
+  };
+
+  // 여행 기간을 정해 두었으면 일차 수는 기간이 정한다. 일수를 다시 묻지 않고 확인만 받는다.
+  const handleSplit = () => {
+    if (itinerary.startDate === null) {
+      dayActions.promptSplit();
+      return;
+    }
+    const dayCount = itinerary.dayCount;
+    Alert.alert(
+      '일차 나누기',
+      `여행 기간(${dayCount}일)에 맞춰 장소를 ${dayCount}개 일차로 나눌까요? 지금의 일차 구성은 바뀌어요.`,
+      [
+        { text: '취소', style: 'cancel' },
+        { text: '나누기', onPress: () => void itinerary.splitIntoDays(dayCount) },
+      ],
+    );
+  };
+
+  const handleCloseSettings = () => {
+    checkAfterSettings.current = false;
+    setSettingsOpen(false);
+  };
 
   const dayCounts = useMemo(() => days.map((day) => day.length), [days]);
 
@@ -310,12 +377,7 @@ export default function HomeScreen() {
           collapsePanel();
         }}
         onPanDrag={Keyboard.dismiss}
-        initialRegion={{
-          latitude: 26.4,
-          longitude: 127.8,
-          latitudeDelta: 0.8,
-          longitudeDelta: 0.8,
-        }}
+        initialRegion={regionFor(itinerary.destination)}
       >
         {/* 일차 사이 이동 선은 흰 테두리 선을 먼저 깔고 그 위에 진한 선을 그려서 지도 위에서 눈에 띄게 한다. */}
         {lines
@@ -368,8 +430,18 @@ export default function HomeScreen() {
           ))}
       </MapView>
 
+      {/* 뒤로 가기와 여행 제목. 검색창은 이 줄 아래에 놓인다. */}
+      <View style={[styles.topBar, { top: insets.top + 6 }]}>
+        <Pressable style={styles.backButton} onPress={() => router.back()} hitSlop={8}>
+          <Text style={styles.backText}>‹ 뒤로</Text>
+        </Pressable>
+        <Text style={styles.topTitle} numberOfLines={1}>
+          {itinerary.tripTitle ?? itinerary.destination ?? '새 여행'}
+        </Text>
+      </View>
+
       <SearchBar
-        top={insets.top + 8}
+        top={insets.top + TOP_BAR_HEIGHT + 8}
         query={searchState.query}
         onChangeQuery={searchState.setQuery}
         onSubmit={handleSearch}
@@ -388,6 +460,13 @@ export default function HomeScreen() {
         heights={heights}
         onSnapChange={setSnap}
         bottomInset={insets.bottom}
+        hours={hours}
+        onCheckHours={handleCheckHours}
+        startDate={itinerary.startDate}
+        arrivalTime={itinerary.arrivalTime}
+        departureTime={itinerary.departureTime}
+        dayStartTime={itinerary.dayStartTime}
+        onOpenSettings={() => setSettingsOpen(true)}
         days={days}
         places={places}
         routeData={routeData}
@@ -410,7 +489,7 @@ export default function HomeScreen() {
         }}
         onAddDay={itinerary.addDay}
         onRemoveDay={dayActions.confirmRemoveDay}
-        onSplit={dayActions.promptSplit}
+        onSplit={handleSplit}
         onMoveToDay={dayActions.promptMoveToDay}
         onOptimize={() => {
           revealPanel();
@@ -421,6 +500,18 @@ export default function HomeScreen() {
         onClear={dayActions.confirmClear}
         onMove={itinerary.movePlace}
         onRemove={itinerary.removePlace}
+      />
+
+      <TripSettingsModal
+        visible={settingsOpen}
+        startDate={itinerary.startDate}
+        dayCount={itinerary.dayCount}
+        arrivalTime={itinerary.arrivalTime}
+        departureTime={itinerary.departureTime}
+        dayStartTime={itinerary.dayStartTime}
+        askedForCheck={checkAfterSettings.current}
+        onClose={handleCloseSettings}
+        onSave={handleSaveSettings}
       />
 
       <TripListModal
@@ -435,6 +526,35 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   map: { flex: 1 },
+  topBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  backButton: {
+    paddingHorizontal: 14,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'white',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  backText: { fontSize: 15, fontWeight: '700', color: '#111827' },
+  topTitle: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#111827',
+    textShadowColor: 'rgba(255,255,255,0.9)',
+    textShadowRadius: 4,
+  },
   connectorLabel: {
     paddingHorizontal: 8,
     paddingVertical: 4,

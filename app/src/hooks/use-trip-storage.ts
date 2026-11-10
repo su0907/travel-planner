@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 
 import { createTrip, getTrip, updateTrip, type Place } from '@/lib/api';
 import type { Days } from '@/lib/days';
+import { trimTime } from '@/lib/schedule';
 import type { useItinerary } from '@/hooks/use-itinerary';
 
 type Itinerary = ReturnType<typeof useItinerary>;
@@ -29,12 +30,18 @@ export function useTripStorage(itinerary: Itinerary) {
     }
 
     const dayPlaceIds = itinerary.days.map((day) => day.map((p) => p.placeId));
+    const info = {
+      destination: itinerary.destination,
+      startDate: itinerary.startDate,
+      arrivalTime: itinerary.arrivalTime,
+      departureTime: itinerary.departureTime,
+    };
     setSaving(true);
     try {
       const saved =
         itinerary.tripId !== null
-          ? await updateTrip(itinerary.tripId, title, dayPlaceIds)
-          : await createTrip(title, dayPlaceIds);
+          ? await updateTrip(itinerary.tripId, title, dayPlaceIds, info)
+          : await createTrip(title, dayPlaceIds, info);
       itinerary.markSaved(saved.id, saved.title);
       Alert.alert(
         '저장했어요',
@@ -64,12 +71,12 @@ export function useTripStorage(itinerary: Itinerary) {
         { text: '저장', onPress: (text?: string) => void doSave(text) },
       ],
       'plain-text',
-      itinerary.tripTitle ?? DEFAULT_TITLE,
+      itinerary.tripTitle ?? itinerary.destination ?? DEFAULT_TITLE,
     );
   };
 
-  /** 저장해 둔 일정을 불러온다. 모든 일차를 그대로 복원한다. */
-  const loadTrip = async (id: number) => {
+  /** 저장해 둔 일정을 불러온다. 모든 일차를 그대로 복원한다. 불러왔으면 true. */
+  const loadTrip = async (id: number): Promise<boolean> => {
     try {
       const detail = await getTrip(id);
 
@@ -93,7 +100,12 @@ export function useTripStorage(itinerary: Itinerary) {
         loaded.push(places);
       }
 
-      itinerary.loadDays(loaded, detail.id, detail.title);
+      itinerary.loadDays(loaded, detail.id, detail.title, {
+        destination: detail.destination ?? null,
+        startDate: detail.startDate ?? null,
+        arrivalTime: trimTime(detail.arrivalTime),
+        departureTime: trimTime(detail.departureTime),
+      });
       closeList();
 
       if (missing > 0) {
@@ -102,8 +114,10 @@ export function useTripStorage(itinerary: Itinerary) {
           `${missing}곳은 장소 정보를 가져올 수 없어 제외했습니다.`,
         );
       }
+      return true;
     } catch (e) {
       Alert.alert('불러오지 못했어요', errorMessage(e));
+      return false;
     }
   };
 

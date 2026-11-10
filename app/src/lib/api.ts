@@ -53,6 +53,14 @@ export type TripDetail = {
   id: number;
   title: string;
   updatedAt: string;
+  /** 목적지 이름(예: 오키나와). 정하지 않았으면 null. */
+  destination: string | null;
+  /** 여행 시작 날짜(yyyy-MM-dd). 정하지 않았으면 null. */
+  startDate: string | null;
+  /** 1일차 공항 도착 시각(목적지 현지). 서버가 "HH:mm:ss" 로 보낼 수 있다. */
+  arrivalTime: string | null;
+  /** 마지막 날 공항 출발 시각(목적지 현지). */
+  departureTime: string | null;
   days: {
     dayNumber: number;
     stops: { order: number; place: TripPlace }[];
@@ -168,12 +176,66 @@ export async function splitPlaces(places: Place[], dayCount: number): Promise<st
   return [...data.days].sort((a, b) => a.dayNumber - b.dayNumber).map((d) => d.placeIds);
 }
 
+// ===== 영업시간 확인 =====
+
+/** OPEN=영업 중 / CLOSES_DURING_VISIT=머무는 중 마감 / CLOSED=영업 안 함 / UNKNOWN=정보 없음 */
+export type ScheduleStatus = 'OPEN' | 'CLOSES_DURING_VISIT' | 'CLOSED' | 'UNKNOWN';
+
+export type ScheduleStop = {
+  placeId: string;
+  name: string | null;
+  /** 도착 날짜(yyyy-MM-dd, 목적지 현지). 늦게까지 이어지면 일차 날짜의 다음 날이 될 수 있다. */
+  date: string;
+  arrivalTime: string;
+  departureTime: string;
+  status: ScheduleStatus;
+  /** 도착한 날의 영업시간. 예) "09:00~18:00", "휴무". 정보가 없으면 null. */
+  hoursText: string | null;
+  /** 월~일 요일별 영업시간 7개. 예) "월 09:00~18:00". 정보가 없으면 null. */
+  weeklyHours: string[] | null;
+  minutesUntilClose: number | null;
+  message: string;
+};
+
+export type ScheduleResult = {
+  startDate: string;
+  summary: { open: number; closesDuringVisit: number; closed: number; unknown: number };
+  days: { dayNumber: number; date: string; stops: ScheduleStop[] }[];
+};
+
+export type ScheduleRequest = {
+  startDate: string;
+  dayStartTime: string;
+  defaultDwellMinutes: number;
+  days: { dayNumber: number; stops: { placeId: string }[] }[];
+};
+
+/**
+ * 일정의 도착 시각을 계산하고, 장소별로 그 시각에 영업 중인지 확인한다.
+ * 이동 시간은 서버가 경로를 계산해서 쓴다.
+ */
+export function validateSchedule(body: ScheduleRequest): Promise<ScheduleResult> {
+  return request<ScheduleResult>('POST', '/api/schedule/validate', body);
+}
+
 // ===== 일정 저장 (placeId만 저장) =====
 
+/** 일정과 함께 저장하는 여행 정보. 종료 날짜는 저장하지 않고 일차 수로 계산한다. */
+export type TripInfo = {
+  destination: string | null;
+  startDate: string | null;
+  arrivalTime: string | null;
+  departureTime: string | null;
+};
+
 /** days[0] = 1일차. 일차 번호는 순서대로 1부터 매긴다. */
-function toSaveBody(title: string, days: string[][]) {
+function toSaveBody(title: string, days: string[][], info: TripInfo) {
   return {
     title,
+    destination: info.destination,
+    startDate: info.startDate,
+    arrivalTime: info.arrivalTime,
+    departureTime: info.departureTime,
     days: days.map((placeIds, index) => ({ dayNumber: index + 1, placeIds })),
   };
 }
@@ -186,12 +248,21 @@ export function getTrip(id: number): Promise<TripDetail> {
   return request<TripDetail>('GET', `/api/trips/${id}`);
 }
 
-export function createTrip(title: string, days: string[][]): Promise<TripSummary> {
-  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days));
+export function createTrip(
+  title: string,
+  days: string[][],
+  info: TripInfo,
+): Promise<TripSummary> {
+  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days, info));
 }
 
-export function updateTrip(id: number, title: string, days: string[][]): Promise<TripSummary> {
-  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days));
+export function updateTrip(
+  id: number,
+  title: string,
+  days: string[][],
+  info: TripInfo,
+): Promise<TripSummary> {
+  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days, info));
 }
 
 export function deleteTrip(id: number): Promise<void> {

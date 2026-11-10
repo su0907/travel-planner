@@ -4,16 +4,21 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
 import { CONNECTOR_COLOR, dayColor, type OverviewData } from '@/lib/overview';
+import { describeStop, type StopView } from '@/lib/schedule';
 
 type Props = {
   days: Days;
   /** 전체 경로를 아직 못 구했으면 null(장소 목록만 보여 준다) */
   data: OverviewData | null;
   onSelectDay: (index: number) => void;
+  /** 영업시간을 확인한 결과(없으면 undefined). 확인하지 않았으면 아무것도 보여 주지 않는다. */
+  stopOf: (placeId: string) => StopView | undefined;
+  /** 일정이 바뀐 뒤의 이전 결과인지(회색으로 보여 준다) */
+  hoursStale: boolean;
 };
 
 /** 전체 일정 보기: 일차별 장소와 이동 거리·시간, 일차 사이 이동을 한 목록으로 보여 준다. */
-export function OverviewList({ days, data, onSelectDay }: Props) {
+export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Props) {
   const approx = data?.mode === 'ESTIMATED' ? '약 ' : '';
   const lastFilled = days.reduce((last, day, index) => (day.length > 0 ? index : last), -1);
 
@@ -51,6 +56,8 @@ export function OverviewList({ days, data, onSelectDay }: Props) {
             ) : (
               places.map((p, i) => {
                 const leg = summary?.legs[i];
+                const stop = stopOf(p.placeId);
+                const hours = stop ? describeStop(stop, hoursStale) : null;
                 return (
                   <View key={`${dayIndex}-${p.placeId}`} style={styles.row}>
                     <View style={[styles.number, { backgroundColor: color }]}>
@@ -65,6 +72,11 @@ export function OverviewList({ days, data, onSelectDay }: Props) {
                           ? `다음 장소까지 ${approx}${formatKm(leg.distanceMeters)} · ${approx}${formatMinutes(leg.durationSeconds)}`
                           : p.address}
                       </Text>
+                      {hours && (
+                        <Text style={[styles.hoursLine, { color: hours.color }]} numberOfLines={1}>
+                          {hours.text}
+                        </Text>
+                      )}
                     </View>
                   </View>
                 );
@@ -117,6 +129,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1 },
   name: { fontSize: 14, fontWeight: '600' },
   muted: { fontSize: 12, color: '#6b7280' },
+  hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
   connector: {
     marginTop: 6,
     paddingVertical: 6,

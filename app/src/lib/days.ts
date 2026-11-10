@@ -99,6 +99,26 @@ export function removeDayAt(days: Days, dayIndex: number): Days {
   return days.filter((_, i) => i !== dayIndex);
 }
 
+/**
+ * 일차 수를 count 로 맞춘다(1~MAX_DAYS).
+ * 늘리면 끝에 빈 일차를 붙이고, 줄이면 없어지는 일차의 장소를 새 마지막 일차 뒤로 합친다.
+ * moved: 합쳐 옮겨진 장소 수(줄일 때만 생긴다).
+ */
+export function resizeDays(days: Days, count: number): { days: Days; moved: number } {
+  const target = Math.max(1, Math.min(MAX_DAYS, Math.floor(count)));
+  if (target === days.length) return { days, moved: 0 };
+
+  if (target > days.length) {
+    const extra: Days = Array.from({ length: target - days.length }, () => []);
+    return { days: [...days, ...extra], moved: 0 };
+  }
+
+  const kept = days.slice(0, target);
+  const overflow = days.slice(target).flat();
+  kept[target - 1] = [...kept[target - 1], ...overflow];
+  return { days: kept, moved: overflow.length };
+}
+
 /** 같은 순서의 장소 목록이면 같은 값. 계산한 경로를 다시 쓰기 위한 키. */
 export function routeKey(places: Place[]): string {
   return places.map((p) => p.placeId).join('|');

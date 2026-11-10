@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { fetchOverview, fetchRoute, splitPlaces, type Place } from '@/lib/api';
+import { fetchOverview, fetchRoute, splitPlaces, type Place, type TripInfo } from '@/lib/api';
 import {
   addEmptyDay,
   addPlaceToDay,
@@ -12,11 +12,13 @@ import {
   removeDayAt,
   removePlaceFromDay,
   replaceDay,
+  resizeDays,
   routeKey,
   totalPlaceCount,
   type Days,
 } from '@/lib/days';
 import { overviewKey, type OverviewData } from '@/lib/overview';
+import { daysBetween } from '@/lib/schedule';
 import {
   buildStops,
   MIN_PLACES_FOR_OPTIMIZE,
@@ -27,6 +29,8 @@ import {
 const MAX_CACHED_ROUTES = 50;
 /** 계산해 둔 전체 일정 경로를 몇 개까지 기억할지 */
 const MAX_CACHED_OVERVIEWS = 20;
+/** 하루 시작 시각의 기본값 */
+export const DEFAULT_DAY_START_TIME = '09:00';
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : '알 수 없는 오류';
@@ -42,6 +46,12 @@ function errorMessage(e: unknown): string {
  * - showOverview()는 모든 일차를 이어서 보는 "전체 일정" 보기로 바꾼다(일차 사이 이동 구간 포함).
  *   전체 보기에서는 목록을 고칠 수 없고, 일차를 고르면 그 일차 보기로 돌아간다.
  * - 저장한 일정과 연결된 경우 tripId/tripTitle을 갖는다(덮어쓰기 저장에 사용).
+ * - destination/startDate/arrivalTime/departureTime 은 여행 정보로 일정과 함께 저장한다.
+ *   dayStartTime 은 이번 실행에서만 기억하는 설정이다.
+ * - 여행 종료 날짜는 따로 두지 않는다. 시작 날짜 + (일차 수 - 1) 이다.
+ *   그래서 일차를 더하거나 지우면 종료 날짜도 따라간다.
+ * - startNewTrip()은 새 여행을 시작한다(기간만큼 빈 일차를 만든다).
+ * - applyTripSettings()는 달력에서 고른 기간으로 일차 수를 맞춘다(줄어들면 장소는 마지막 일차로 합친다).
  */
 export function useItinerary() {
   const requestId = useRef(0);
@@ -67,6 +77,13 @@ export function useItinerary() {
   // 저장한 일정과의 연결
   const [tripId, setTripId] = useState<number | null>(null);
   const [tripTitle, setTripTitle] = useState<string | null>(null);
+
+  // 여행 정보: 목적지·시작 날짜·공항 도착/출발 시각은 일정과 함께 저장한다. 하루 시작 시각은 이번 실행에서만 기억한다.
+  const [destination, setDestination] = useState<string | null>(null);
+  const [startDate, setStartDate] = useState<string | null>(null);
+  const [arrivalTime, setArrivalTime] = useState<string | null>(null);
+  const [departureTime, setDepartureTime] = useState<string | null>(null);
+  const [dayStartTime, setDayStartTime] = useState(DEFAULT_DAY_START_TIME);
 
   const activeDay = clampDay(activeDayRaw, days);
   const places = days[activeDay];
@@ -143,6 +160,10 @@ export function useItinerary() {
     setOverviewRequested(false);
     setTripId(null);
     setTripTitle(null);
+    setDestination(null);
+    setStartDate(null);
+    setArrivalTime(null);
+    setDepartureTime(null);
   }, []);
 
   // ---------- 저장 연결 ----------
@@ -152,13 +173,73 @@ export function useItinerary() {
   }, []);
 
   /** 저장해 둔 일정을 불러와 일차 전체를 통째로 바꾼다. */
-  const loadDays = useCallback((next: Days, id: number, title: string) => {
-    setDays(next.length > 0 ? next : [[]]);
-    setActiveDay(0);
-    setOverviewRequested(false);
-    setTripId(id);
-    setTripTitle(title);
-  }, []);
+  const loadDays = useCallback(
+    (next: Days, id: number, title: string, info: TripInfo) => {
+      setDays(next.length > 0 ? next : [[]]);
+      setActiveDay(0);
+      setOverviewRequested(false);
+      setTripId(id);
+      setTripTitle(title);
+      setDestination(info.destination);
+      setStartDate(info.startDate);
+      setArrivalTime(info.arrivalTime);
+      setDepartureTime(info.departureTime);
+    },
+    [],
+  );
+
+  /**
+   * 새 여행을 시작한다. 지금 일정을 모두 비우고, 고른 기간만큼 빈 일차를 만든다.
+   * 저장한 일정과의 연결도 끊는다(다음 저장은 새 일정).
+   */
+  const startNewTrip = useCallback(
+    (settings: {
+      destination: string | null;
+      startDate: string;
+      endDate: string;
+      arrivalTime: string | null;
+      departureTime: string | null;
+    }) => {
+      const count = Math.max(
+        1,
+        Math.min(MAX_DAYS, daysBetween(settings.startDate, settings.endDate) + 1),
+      );
+      setDays(Array.from({ length: count }, () => [] as Place[]));
+      setActiveDay(0);
+      setOverviewRequested(false);
+      setTripId(null);
+      setTripTitle(null);
+      setDestination(settings.destination);
+      setStartDate(settings.startDate);
+      setArrivalTime(settings.arrivalTime);
+      setDepartureTime(settings.departureTime);
+    },
+    [],
+  );
+
+  /**
+   * 달력에서 고른 기간과 공항 시각을 적용한다. 일차 수를 기간에 맞춘다.
+   * 돌려주는 값: 일차가 줄어서 마지막 일차로 합쳐진 장소 수.
+   */
+  const applyTripSettings = useCallback(
+    (settings: {
+      startDate: string;
+      endDate: string;
+      arrivalTime: string | null;
+      departureTime: string | null;
+      dayStartTime: string;
+    }): number => {
+      const count = Math.min(MAX_DAYS, daysBetween(settings.startDate, settings.endDate) + 1);
+      const resized = resizeDays(days, count);
+      if (resized.days !== days) setDays(resized.days);
+      setStartDate(settings.startDate);
+      setArrivalTime(settings.arrivalTime);
+      setDepartureTime(settings.departureTime);
+      setDayStartTime(settings.dayStartTime);
+      return resized.moved;
+    },
+    [days],
+  );
 
   // ---------- 일차 나누기 ----------
   /** 담은 장소 전체를 dayCount 개의 일차로 나눈다. 지금의 일차 구성은 바뀐다. */
@@ -178,6 +259,10 @@ export function useItinerary() {
         if (next.length === 0) {
           throw new Error('일차를 나누지 못했습니다.');
         }
+        // 여행 기간을 정해 둔 경우 일차 수는 기간이 정한다. 모자라면 빈 일차로 채운다.
+        while (startDate !== null && next.length < dayCount && next.length < MAX_DAYS) {
+          next.push([]);
+        }
         setDays(next);
         setActiveDay(0);
       } catch (e) {
@@ -186,7 +271,7 @@ export function useItinerary() {
         setSplitting(false);
       }
     },
-    [days],
+    [days, startDate],
   );
 
   // ---------- 경로 계산 (지금 일차, 목록 순서 그대로) ----------
@@ -351,6 +436,13 @@ export function useItinerary() {
     overviewError,
     tripId,
     tripTitle,
+    destination,
+    startDate,
+    arrivalTime,
+    departureTime,
+    dayStartTime,
+    applyTripSettings,
+    startNewTrip,
     hasPlace,
     addPlace,
     removePlace,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -16,8 +16,10 @@ import { OverviewList } from '@/components/overview-list';
 import type { Place } from '@/lib/api';
 import { MAX_DAYS, type Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
+import type { HoursCheck } from '@/hooks/use-schedule-check';
 import type { OverviewData } from '@/lib/overview';
 import { LEG_COLORS, type RouteData } from '@/lib/route';
+import { describeStop, settingsLabel, STALE_COLOR } from '@/lib/schedule';
 
 /** 하단 패널이 멈추는 세 단계: 접힘(요약 한 줄) / 중간 / 펼침(목록을 넓게) */
 export type PanelSnap = 'collapsed' | 'mid' | 'expanded';
@@ -42,6 +44,15 @@ type Props = {
   heights: PanelHeights;
   onSnapChange: (snap: PanelSnap) => void;
   bottomInset: number;
+  /** 영업시간 확인(버튼·결과) */
+  hours: HoursCheck;
+  onCheckHours: () => void;
+  /** 여행 설정(기간·공항 도착/출발 시각·하루 시작 시각) */
+  startDate: string | null;
+  arrivalTime: string | null;
+  departureTime: string | null;
+  dayStartTime: string;
+  onOpenSettings: () => void;
   /** 모든 일차의 장소(전체 일정 보기에서 사용) */
   days: Days;
   /** 지금 보고 있는 일차의 장소 */
@@ -71,6 +82,7 @@ type Props = {
   onMoveToDay: (placeId: string) => void;
   onOptimize: () => void;
   onSave: () => void;
+  /** 지금은 화면에 버튼이 없다(내 여행 탭이 대신한다). 호출하는 쪽을 정리할 때까지 남겨 둔다. */
   onOpenList: () => void;
   onClear: () => void;
   onMove: (index: number, direction: -1 | 1) => void;
@@ -99,6 +111,13 @@ export function PlacePanel({
   heights,
   onSnapChange,
   bottomInset,
+  hours,
+  onCheckHours,
+  startDate,
+  arrivalTime,
+  departureTime,
+  dayStartTime,
+  onOpenSettings,
   days,
   places,
   routeData,
@@ -122,8 +141,6 @@ export function PlacePanel({
   onMoveToDay,
   onOptimize,
   onSave,
-  onOpenList,
-  onClear,
   onMove,
   onRemove,
 }: Props) {
@@ -139,9 +156,11 @@ export function PlacePanel({
     ? overviewData?.totalDurationSeconds
     : routeData?.result.totalDurationSeconds;
 
+  // 요일별 영업시간을 펼쳐 둔 장소
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
   const busy = loading || splitting;
   const multiDay = dayCounts.length > 1;
-  const nothingToClear = totalPlaces === 0 && dayCounts.length <= 1;
 
   // ---------- 올렸다 내렸다 하는 동작 ----------
   const heightAnim = useRef(new Animated.Value(heights[snap])).current;
@@ -266,6 +285,16 @@ export function PlacePanel({
 
       {/* 접힌 상태에서는 아래 내용이 잘려 보이지 않고, 눌리지도 않는다. */}
       <View style={styles.body} pointerEvents={snap === 'collapsed' ? 'none' : 'auto'}>
+        <Pressable style={styles.settingsRow} onPress={onOpenSettings}>
+          <Text
+            style={[styles.settingsText, startDate === null && styles.settingsEmpty]}
+            numberOfLines={2}
+          >
+            {settingsLabel(startDate, days.length, dayStartTime, arrivalTime, departureTime)}
+          </Text>
+          <Text style={styles.settingsEdit}>변경</Text>
+        </Pressable>
+
         <DayTabs
           counts={dayCounts}
           active={activeDay}
@@ -286,6 +315,13 @@ export function PlacePanel({
           keyboardShouldPersistTaps="handled"
         >
           <Pressable
+            style={[styles.action, (totalPlaces < 2 || busy) && styles.disabledButton]}
+            onPress={onSplit}
+            disabled={totalPlaces < 2 || busy}
+          >
+            <Text style={styles.actionText}>자동 배분</Text>
+          </Pressable>
+          <Pressable
             style={[styles.action, (!canOptimize || busy) && styles.disabledButton]}
             onPress={onOptimize}
             disabled={!canOptimize || busy}
@@ -293,11 +329,11 @@ export function PlacePanel({
             <Text style={styles.actionText}>최적 순서</Text>
           </Pressable>
           <Pressable
-            style={[styles.action, (totalPlaces < 2 || busy) && styles.disabledButton]}
-            onPress={onSplit}
-            disabled={totalPlaces < 2 || busy}
+            style={[styles.action, (totalPlaces === 0 || hours.checking) && styles.disabledButton]}
+            onPress={onCheckHours}
+            disabled={totalPlaces === 0 || hours.checking}
           >
-            <Text style={styles.actionText}>일차 나누기</Text>
+            <Text style={styles.actionText}>{hours.checking ? '확인 중…' : '영업시간 확인'}</Text>
           </Pressable>
           <Pressable
             style={[styles.action, (totalPlaces === 0 || saving) && styles.disabledButton]}
@@ -305,16 +341,6 @@ export function PlacePanel({
             disabled={totalPlaces === 0 || saving}
           >
             <Text style={styles.actionText}>{saving ? '저장 중…' : '저장'}</Text>
-          </Pressable>
-          <Pressable style={styles.actionOutline} onPress={onOpenList}>
-            <Text style={styles.actionOutlineText}>불러오기</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.actionOutline, nothingToClear && styles.disabledButton]}
-            onPress={onClear}
-            disabled={nothingToClear}
-          >
-            <Text style={styles.actionOutlineText}>전체 삭제</Text>
           </Pressable>
         </ScrollView>
 
@@ -334,8 +360,25 @@ export function PlacePanel({
 
         {error && <Text style={styles.error}>{error}</Text>}
 
+        {hours.error && <Text style={styles.error}>{hours.error}</Text>}
+
+        {hours.summary && (
+          <View style={styles.hoursSummary}>
+            <Text style={[styles.hoursHeadline, { color: hours.summary.color }]}>
+              {hours.summary.headline}
+            </Text>
+            <Text style={styles.hoursNote}>{hours.summary.note}</Text>
+          </View>
+        )}
+
         {overview ? (
-          <OverviewList days={days} data={overviewData} onSelectDay={onSelectDay} />
+          <OverviewList
+            days={days}
+            data={overviewData}
+            onSelectDay={onSelectDay}
+            stopOf={hours.stopOf}
+            hoursStale={hours.stale}
+          />
         ) : places.length === 0 ? (
           <Text style={styles.empty}>
             {totalPlaces > 0
@@ -353,13 +396,20 @@ export function PlacePanel({
               const leg = inSync ? routeData?.result.legs[i] : undefined;
               const isLast = i === places.length - 1;
               const badgeColor = isLast ? '#6b7280' : LEG_COLORS[i % LEG_COLORS.length];
+              const stop = hours.stopOf(p.placeId);
+              const stopHours = stop ? describeStop(stop, hours.stale) : null;
+              const expanded = expandedId === p.placeId && stop?.weeklyHours != null;
 
               return (
                 <View key={p.placeId} style={styles.row}>
                   <View style={[styles.badge, { backgroundColor: badgeColor }]}>
                     <Text style={styles.badgeText}>{roleLabel(i, places.length)}</Text>
                   </View>
-                  <View style={styles.rowText}>
+                  <Pressable
+                    style={styles.rowText}
+                    disabled={stop?.weeklyHours == null}
+                    onPress={() => setExpandedId(expanded ? null : p.placeId)}
+                  >
                     <Text style={styles.name} numberOfLines={1}>
                       {p.name}
                     </Text>
@@ -368,7 +418,30 @@ export function PlacePanel({
                         ? `다음 장소까지 ${approx}${formatKm(leg.distanceMeters)} · ${approx}${formatMinutes(leg.durationSeconds)}`
                         : p.address}
                     </Text>
-                  </View>
+                    {stopHours && (
+                      <Text style={[styles.hoursLine, { color: stopHours.color }]} numberOfLines={1}>
+                        {stopHours.text}
+                        {stop?.weeklyHours != null ? (expanded ? '  ▴' : '  ▾') : ''}
+                      </Text>
+                    )}
+                    {expanded && stop?.weeklyHours && (
+                      <View style={styles.weekly}>
+                        {stop.weeklyHours.map((line, dayIndex) => (
+                          <Text
+                            key={line}
+                            style={[
+                              styles.weeklyLine,
+                              dayIndex === stop.weekdayIndex && styles.weeklyToday,
+                              hours.stale && { color: STALE_COLOR },
+                            ]}
+                          >
+                            {line}
+                            {dayIndex === stop.weekdayIndex ? '  ← 도착 요일' : ''}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+                  </Pressable>
                   <Pressable
                     style={styles.iconButton}
                     onPress={() => onMove(i, -1)}
@@ -451,14 +524,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#1d4ed8',
   },
   actionText: { color: 'white', fontSize: 13, fontWeight: '600' },
-  actionOutline: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-  },
-  actionOutlineText: { color: '#374151', fontSize: 13, fontWeight: '600' },
   disabledButton: { opacity: 0.4 },
   hint: { fontSize: 12, color: '#6b7280', marginBottom: 4 },
   notice: {
@@ -491,6 +556,32 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, paddingRight: 6 },
   name: { fontSize: 15, fontWeight: '600' },
   muted: { fontSize: 12, color: '#6b7280' },
+  hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
+  weekly: { marginTop: 4, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: '#f9fafb', borderRadius: 6 },
+  weeklyLine: { fontSize: 12, color: '#374151', lineHeight: 18 },
+  weeklyToday: { fontWeight: '700', color: '#111827' },
+  settingsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginBottom: 6,
+    borderRadius: 8,
+    backgroundColor: '#f3f4f6',
+  },
+  settingsText: { flex: 1, fontSize: 13, fontWeight: '600', color: '#111827' },
+  settingsEmpty: { color: '#b45309' },
+  settingsEdit: { fontSize: 13, fontWeight: '700', color: '#1d4ed8', paddingLeft: 8 },
+  hoursSummary: {
+    backgroundColor: '#f9fafb',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginBottom: 6,
+  },
+  hoursHeadline: { fontSize: 13, fontWeight: '700' },
+  hoursNote: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
   iconText: { fontSize: 14, color: '#374151' },
   disabledText: { color: '#d1d5db' },

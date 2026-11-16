@@ -16,9 +16,6 @@ export const DAY_COLORS = [
   '#475569',
 ];
 
-/** 일차 사이(전날 마지막 장소 → 다음 날 첫 장소) 이동 구간의 색 */
-export const CONNECTOR_COLOR = '#111827';
-
 export function dayColor(dayIndex: number): string {
   const n = DAY_COLORS.length;
   return DAY_COLORS[((dayIndex % n) + n) % n];
@@ -34,22 +31,12 @@ export type DaySummary = {
   durationSeconds: number;
 };
 
-/** 일차 사이 이동 구간 */
-export type Connector = {
-  fromDay: number;
-  toDay: number;
-  from: Place;
-  to: Place;
-  leg: Leg;
-};
-
-/** 모든 일차를 이어서 계산한 전체 일정의 경로 */
+/** 모든 일차의 경로를 모은 전체 일정. 일차별로 따로 계산하고, 합계는 일차 안의 이동만 더한다(일차 사이는 잇지 않는다). */
 export type OverviewData = {
   /** 이 결과가 계산된 일정 구성(overviewKey). 지금 일정과 다르면 오래된 결과다. */
   key: string;
   mode: RouteMode;
   days: DaySummary[];
-  connectors: Connector[];
   totalDistanceMeters: number;
   totalDurationSeconds: number;
 };
@@ -72,6 +59,7 @@ export function worstMode(modes: RouteMode[]): RouteMode {
 /**
  * 장소 count 개를 서버 한도(MAX_ROUTE_PLACES)에 맞게 나눈 구간들. [시작, 끝] 모두 포함하는 인덱스.
  * 구간은 끝 장소 하나를 겹치게 이어서, 구간 사이 이동도 빠짐없이 계산된다.
+ * 한 일차 안의 장소를 나눌 때 쓴다.
  */
 export function planChunks(count: number): [number, number][] {
   const chunks: [number, number][] = [];
@@ -85,55 +73,33 @@ export function planChunks(count: number): [number, number][] {
 }
 
 /**
- * 모든 일차를 이어 붙인 장소 순서의 구간(legs)을 일차별 구간과 일차 사이 이동 구간으로 나눈다.
- * legs[i] 는 (이어 붙인 순서의) i번째 장소 → i+1번째 장소 구간이다.
+ * 일차별로 구한 구간(legsByDay)으로 일차별·전체 합계를 만든다.
+ * legsByDay[d][i] 는 d번째 일차의 i번째 장소 → i+1번째 장소 구간이다. 장소가 2곳 미만인 일차는 빈 목록.
  */
-export function buildOverview(days: Days, legs: Leg[], mode: RouteMode): OverviewData {
-  const sequence: Place[] = [];
-  const dayOf: number[] = [];
-  days.forEach((day, dayIndex) => {
-    for (const place of day) {
-      sequence.push(place);
-      dayOf.push(dayIndex);
-    }
-  });
-
-  if (legs.length !== Math.max(0, sequence.length - 1)) {
-    throw new Error('전체 경로의 구간 수가 장소 수와 맞지 않습니다.');
+export function buildOverview(days: Days, legsByDay: Leg[][], mode: RouteMode): OverviewData {
+  if (legsByDay.length !== days.length) {
+    throw new Error('일차 수와 경로 묶음 수가 맞지 않습니다.');
   }
 
-  const summaries: DaySummary[] = days.map((places, dayIndex) => ({
-    dayIndex,
-    places,
-    legs: [],
-    distanceMeters: 0,
-    durationSeconds: 0,
-  }));
-  const connectors: Connector[] = [];
   let totalDistanceMeters = 0;
   let totalDurationSeconds = 0;
 
-  legs.forEach((leg, i) => {
-    totalDistanceMeters += leg.distanceMeters;
-    totalDurationSeconds += leg.durationSeconds;
-
-    const fromDay = dayOf[i];
-    const toDay = dayOf[i + 1];
-    if (fromDay === toDay) {
-      const summary = summaries[fromDay];
-      summary.legs.push(leg);
-      summary.distanceMeters += leg.distanceMeters;
-      summary.durationSeconds += leg.durationSeconds;
-    } else {
-      connectors.push({ fromDay, toDay, from: sequence[i], to: sequence[i + 1], leg });
+  const summaries: DaySummary[] = days.map((places, dayIndex) => {
+    const legs = legsByDay[dayIndex];
+    if (legs.length !== Math.max(0, places.length - 1)) {
+      throw new Error(`${dayIndex + 1}일차의 경로 구간 수가 장소 수와 맞지 않습니다.`);
     }
+    const distanceMeters = legs.reduce((sum, leg) => sum + leg.distanceMeters, 0);
+    const durationSeconds = legs.reduce((sum, leg) => sum + leg.durationSeconds, 0);
+    totalDistanceMeters += distanceMeters;
+    totalDurationSeconds += durationSeconds;
+    return { dayIndex, places, legs, distanceMeters, durationSeconds };
   });
 
   return {
     key: overviewKey(days),
     mode,
     days: summaries,
-    connectors,
     totalDistanceMeters,
     totalDurationSeconds,
   };

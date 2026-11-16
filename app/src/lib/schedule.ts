@@ -119,6 +119,7 @@ export function settingsLabel(
 
 /**
  * 장소 아래에 한 줄로 보여 줄 문구와 색. 예) "09:00 도착 · 영업 중 (08:30~19:00)"
+ * 출발 시각 전에 끝나지 못하는 장소는 "출발 일정 초과" 안내가 앞에 붙고 빨갛게 보인다.
  * stale 이면(일정이 바뀐 뒤의 이전 결과) 회색으로 보여 준다.
  */
 export function describeStop(stop: StopView, stale = false): { text: string; color: string } {
@@ -138,6 +139,13 @@ export function describeStop(stop: StopView, stale = false): { text: string; col
       break;
     default:
       detail = stop.message;
+  }
+  // 출발 시각 전에 끝나지 못하면 그 안내를 먼저 보여 주고 빨갛게 표시한다.
+  if (stop.windowMessage) {
+    return {
+      text: `${arrival} · ${stop.windowMessage} · ${detail}`,
+      color: stale ? STALE_COLOR : STATUS_COLORS.CLOSED,
+    };
   }
   return {
     text: `${arrival} · ${detail}`,

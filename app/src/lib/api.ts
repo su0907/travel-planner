@@ -1,10 +1,4 @@
-import type { Days } from '@/lib/days';
-import {
-  buildOverview,
-  planChunks,
-  worstMode,
-  type OverviewData,
-} from '@/lib/overview';
+import { planChunks, worstMode } from '@/lib/overview';
 
 export type Place = {
   placeId: string;
@@ -133,25 +127,31 @@ export async function fetchRoute(
   });
 }
 
+/** 한 일차의 구간들. legs[i] = day[i] → day[i+1]. */
+export type DayLegs = {
+  legs: Leg[];
+  mode: RouteMode;
+  /** 경로를 한 번에 구했을 때의 원본 결과(캐시에 쓴다). 여러 번 나눠 구했거나 구간이 없으면 null. */
+  result: RouteResult | null;
+};
+
 /**
- * 모든 일차를 순서대로 이어서 한 번에 경로를 구한다. 일차 사이 이동 구간도 함께 나온다.
+ * 한 일차의 장소를 순서대로 잇는 구간을 구한다. 전체 일정 보기에서 일차마다 따로 부른다.
+ * 장소가 2곳 미만이면 구간이 없다.
  * 서버는 한 번에 최대 27곳까지만 계산하므로, 그보다 많으면 구간을 나눠(끝 장소 하나를 겹쳐서) 요청한다.
  */
-export async function fetchOverview(days: Days): Promise<OverviewData> {
-  const sequence = days.flat();
-  if (sequence.length < 2) {
-    throw new Error('전체 일정을 보려면 장소를 2곳 이상 담아 주세요.');
+export async function fetchDayLegs(day: Place[]): Promise<DayLegs> {
+  if (day.length < 2) {
+    return { legs: [], mode: 'DRIVE', result: null };
   }
-
   const results = await Promise.all(
-    planChunks(sequence.length).map(([start, end]) =>
-      fetchRoute(sequence.slice(start, end + 1), false),
-    ),
+    planChunks(day.length).map(([start, end]) => fetchRoute(day.slice(start, end + 1), false)),
   );
-
-  const legs = results.flatMap((r) => r.legs);
-  const mode = worstMode(results.map((r) => r.mode ?? 'DRIVE'));
-  return buildOverview(days, legs, mode);
+  return {
+    legs: results.flatMap((r) => r.legs),
+    mode: worstMode(results.map((r) => r.mode ?? 'DRIVE')),
+    result: results.length === 1 ? results[0] : null,
+  };
 }
 
 // ===== 일차 나누기 =====
@@ -195,17 +195,42 @@ export type ScheduleStop = {
   weeklyHours: string[] | null;
   minutesUntilClose: number | null;
   message: string;
+  /** 마지막 날 출발 시각 전에 끝나지 못할 때의 짧은 안내. 예) "출발 일정 초과 (17:30 종료)". 문제가 없으면 null. */
+  windowMessage: string | null;
 };
 
 export type ScheduleResult = {
   startDate: string;
-  summary: { open: number; closesDuringVisit: number; closed: number; unknown: number };
-  days: { dayNumber: number; date: string; stops: ScheduleStop[] }[];
+  summary: {
+    open: number;
+    closesDuringVisit: number;
+    closed: number;
+    unknown: number;
+    /** 마지막 날 출발 시각 전에 끝나지 못하는 장소 수 */
+    overWindow: number;
+  };
+  days: {
+    dayNumber: number;
+    date: string;
+    /** 그날 첫 장소에 도착하는 시각. 1일차에 공항 도착 시각을 넣었다면 도착 + 여유 시간이 반영된다. */
+    windowStart: string;
+    /** 그날 일정이 끝나야 하는 시각. 마지막 날에 출발 시각을 넣었을 때만 값이 있다. */
+    windowEnd: string | null;
+    stops: ScheduleStop[];
+  }[];
 };
 
 export type ScheduleRequest = {
   startDate: string;
   dayStartTime: string;
+  /** 1일차 공항 도착 시각(HH:mm). 없으면 null */
+  arrivalTime: string | null;
+  /** 마지막 날 공항 출발 시각(HH:mm). 없으면 null */
+  departureTime: string | null;
+  /** 공항 도착 후 입국 수속·이동에 쓰는 여유 시간(분). 생략하면 서버 기본값(120) */
+  arrivalBufferMinutes?: number;
+  /** 공항 출발 전에 미리 도착해 있어야 하는 여유 시간(분). 생략하면 서버 기본값(180) */
+  departureBufferMinutes?: number;
   defaultDwellMinutes: number;
   days: { dayNumber: number; stops: { placeId: string }[] }[];
 };

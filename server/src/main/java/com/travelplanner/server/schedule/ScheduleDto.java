@@ -29,6 +29,12 @@ public final class ScheduleDto {
      * <ul>
      *   <li>startDate: 1일차 날짜 (yyyy-MM-dd, 목적지 현지 날짜). 요일 판단에 쓴다.</li>
      *   <li>dayStartTime: 하루 시작 시각 (HH:mm). 생략하면 09:00.</li>
+     *   <li>arrivalTime: 1일차 공항 도착 시각 (HH:mm, 목적지 현지). 있으면 1일차는
+     *       "도착 시각 + 여유 시간"과 하루 시작 시각 중 늦은 시각부터 시작한다. 생략하면 무시한다.</li>
+     *   <li>departureTime: 마지막 날 공항 출발 시각 (HH:mm, 목적지 현지). 있으면 마지막 날은
+     *       "출발 시각 - 여유 시간"까지 끝나야 한다. 생략하면 무시한다.</li>
+     *   <li>arrivalBufferMinutes: 공항 도착 후 입국 수속·이동에 쓰는 여유 시간(분). 생략하면 120.</li>
+     *   <li>departureBufferMinutes: 공항 출발 전에 미리 도착해 있어야 하는 여유 시간(분). 생략하면 180.</li>
      *   <li>defaultDwellMinutes: 장소별 체류 시간을 따로 안 정했을 때 쓰는 값(분). 생략하면 60.</li>
      * </ul>
      */
@@ -37,6 +43,18 @@ public final class ScheduleDto {
             String startDate,
 
             String dayStartTime,
+
+            String arrivalTime,
+
+            String departureTime,
+
+            @Min(value = 0, message = "도착 후 여유 시간은 0분 이상이어야 합니다.")
+            @Max(value = 720, message = "도착 후 여유 시간은 720분(12시간) 이하여야 합니다.")
+            Integer arrivalBufferMinutes,
+
+            @Min(value = 0, message = "출발 전 여유 시간은 0분 이상이어야 합니다.")
+            @Max(value = 720, message = "출발 전 여유 시간은 720분(12시간) 이하여야 합니다.")
+            Integer departureBufferMinutes,
 
             @Min(value = 1, message = "기본 체류 시간은 1분 이상이어야 합니다.")
             @Max(value = 1440, message = "기본 체류 시간은 1440분(24시간) 이하여야 합니다.")
@@ -82,6 +100,8 @@ public final class ScheduleDto {
      * hoursText: 도착한 날의 영업시간. 예) "09:00~18:00", "휴무", "24시간 영업". 정보가 없으면 null.
      * weeklyHours: 월~일 요일별 영업시간(7개). 예) "월 09:00~18:00". 정보가 없으면 null.
      * minutesUntilClose: 도착 시각부터 마감까지 남은 분. 24시간 영업이거나 모르면 null.
+     * windowMessage: 마지막 날 출발 시각 전에 끝나지 못할 때의 짧은 안내. 예) "출발 일정 초과 (17:30 종료)".
+     *                문제가 없으면 null.
      */
     public record StopResult(
             String placeId,
@@ -93,13 +113,25 @@ public final class ScheduleDto {
             String hoursText,
             List<String> weeklyHours,
             Integer minutesUntilClose,
-            String message) {
+            String message,
+            String windowMessage) {
     }
 
-    public record DayResult(int dayNumber, String date, List<StopResult> stops) {
+    /**
+     * windowStart: 그날 첫 장소에 도착하는 시각. 1일차에 도착 시각을 넣었다면 도착 시각 + 여유 시간이 반영된다.
+     * windowEnd: 그날 일정이 끝나야 하는 시각. 마지막 날에 출발 시각을 넣었을 때만 값이 있고, 아니면 null.
+     * 두 값은 "HH:mm"이고, 그날 날짜가 아니면 "다음날 01:00"처럼 앞에 붙는다.
+     */
+    public record DayResult(
+            int dayNumber,
+            String date,
+            String windowStart,
+            String windowEnd,
+            List<StopResult> stops) {
     }
 
-    public record Summary(int open, int closesDuringVisit, int closed, int unknown) {
+    /** overWindow: 마지막 날 출발 시각 전에 끝나지 못하는 장소 수. */
+    public record Summary(int open, int closesDuringVisit, int closed, int unknown, int overWindow) {
     }
 
     public record ValidateResponse(String startDate, Summary summary, List<DayResult> days) {

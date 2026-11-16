@@ -9,12 +9,58 @@ import { addDaysToDate, tomorrow } from '@/lib/schedule';
 const DEFAULT_ARRIVAL = '12:00';
 const DEFAULT_DEPARTURE = '18:00';
 
+/** 공항 도착 후 첫 일정까지의 여유 시간 선택지(분) */
+const ARRIVAL_BUFFER_OPTIONS = [0, 30, 60, 90, 120, 180];
+/** 공항 출발 전에 일정을 끝내야 하는 여유 시간 선택지(분) */
+const DEPARTURE_BUFFER_OPTIONS = [60, 120, 180, 240, 300];
+
+/** 90 → "1시간 30분", 0 → "바로" */
+function bufferLabel(minutes: number): string {
+  if (minutes === 0) return '바로';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}분`;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+type BufferChipsProps = {
+  options: number[];
+  value: number;
+  onChange: (minutes: number) => void;
+};
+
+/** 여유 시간을 고르는 작은 버튼 줄 */
+function BufferChips({ options, value, onChange }: BufferChipsProps) {
+  // 저장된 값이 선택지에 없으면(다른 버전에서 바뀐 경우) 그 값도 보여 준다.
+  const all = options.includes(value) ? options : [...options, value].sort((a, b) => a - b);
+  return (
+    <View style={styles.chips}>
+      {all.map((minutes) => {
+        const selected = minutes === value;
+        return (
+          <Pressable
+            key={minutes}
+            style={[styles.chip, selected && styles.chipSelected]}
+            onPress={() => onChange(minutes)}
+          >
+            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+              {bufferLabel(minutes)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export type TripSettings = {
   startDate: string;
   endDate: string;
   arrivalTime: string | null;
   departureTime: string | null;
   dayStartTime: string;
+  arrivalBufferMinutes: number;
+  departureBufferMinutes: number;
 };
 
 type Props = {
@@ -26,6 +72,8 @@ type Props = {
   arrivalTime: string | null;
   departureTime: string | null;
   dayStartTime: string;
+  arrivalBufferMinutes: number;
+  departureBufferMinutes: number;
   /** 영업시간 확인을 하려다 기간이 없어서 열린 경우, 완료 버튼 문구를 바꿔 안내한다. */
   askedForCheck: boolean;
   onClose: () => void;
@@ -40,6 +88,8 @@ export function TripSettingsModal({
   arrivalTime,
   departureTime,
   dayStartTime,
+  arrivalBufferMinutes,
+  departureBufferMinutes,
   askedForCheck,
   onClose,
   onSave,
@@ -51,6 +101,8 @@ export function TripSettingsModal({
   const [draftArrival, setDraftArrival] = useState<string | null>(arrivalTime);
   const [draftDeparture, setDraftDeparture] = useState<string | null>(departureTime);
   const [draftDayStart, setDraftDayStart] = useState(dayStartTime);
+  const [draftArrivalBuffer, setDraftArrivalBuffer] = useState(arrivalBufferMinutes);
+  const [draftDepartureBuffer, setDraftDepartureBuffer] = useState(departureBufferMinutes);
 
   // 열릴 때마다 지금 설정으로 되돌린다(기간이 없으면 내일 하루로 시작한다).
   useEffect(() => {
@@ -61,7 +113,18 @@ export function TripSettingsModal({
     setDraftArrival(arrivalTime);
     setDraftDeparture(departureTime);
     setDraftDayStart(dayStartTime);
-  }, [visible, startDate, dayCount, arrivalTime, departureTime, dayStartTime]);
+    setDraftArrivalBuffer(arrivalBufferMinutes);
+    setDraftDepartureBuffer(departureBufferMinutes);
+  }, [
+    visible,
+    startDate,
+    dayCount,
+    arrivalTime,
+    departureTime,
+    dayStartTime,
+    arrivalBufferMinutes,
+    departureBufferMinutes,
+  ]);
 
   const save = () =>
     onSave({
@@ -70,6 +133,8 @@ export function TripSettingsModal({
       arrivalTime: draftArrival,
       departureTime: draftDeparture,
       dayStartTime: draftDayStart,
+      arrivalBufferMinutes: draftArrivalBuffer,
+      departureBufferMinutes: draftDepartureBuffer,
     });
 
   return (
@@ -105,27 +170,49 @@ export function TripSettingsModal({
           <View style={styles.divider} />
 
           <TimeRow
-            label="공항 도착 시각 (1일차)"
-            help="목적지 현지 시각이에요. 입력하면 1일차는 이 시각 뒤부터 일정을 짜요."
+            label="공항 도착 시각 (1일차 · 현지 시각)"
+            help="목적지 현지 시각으로 넣어 주세요. 1일차는 이 시각에 아래 여유 시간을 더한 뒤부터 일정을 짜요."
             value={draftArrival}
             fallback={DEFAULT_ARRIVAL}
             optional
             onChange={setDraftArrival}
           />
+          {draftArrival !== null && (
+            <View style={styles.bufferBlock}>
+              <Text style={styles.bufferLabel}>도착 후 여유 시간</Text>
+              <Text style={styles.help}>입국 수속과 이동에 쓰는 시간이에요.</Text>
+              <BufferChips
+                options={ARRIVAL_BUFFER_OPTIONS}
+                value={draftArrivalBuffer}
+                onChange={setDraftArrivalBuffer}
+              />
+            </View>
+          )}
           <TimeRow
-            label="공항 출발 시각 (마지막 날)"
-            help="목적지 현지 시각이에요. 입력하면 마지막 날은 출발 시각 전에 끝나도록 해요."
+            label="공항 출발 시각 (마지막 날 · 현지 시각)"
+            help="목적지 현지 시각으로 넣어 주세요. 마지막 날은 이 시각에서 아래 여유 시간을 뺀 때까지 끝나는지 확인해요."
             value={draftDeparture}
             fallback={DEFAULT_DEPARTURE}
             optional
             onChange={setDraftDeparture}
           />
+          {draftDeparture !== null && (
+            <View style={styles.bufferBlock}>
+              <Text style={styles.bufferLabel}>출발 전 여유 시간</Text>
+              <Text style={styles.help}>공항에 미리 도착해 있어야 하는 시간이에요.</Text>
+              <BufferChips
+                options={DEPARTURE_BUFFER_OPTIONS}
+                value={draftDepartureBuffer}
+                onChange={setDraftDepartureBuffer}
+              />
+            </View>
+          )}
 
           <View style={styles.divider} />
 
           <TimeRow
             label="하루 시작 시각"
-            help="매일 첫 장소에 도착하는 시각이에요. 앱을 닫으면 09:00으로 돌아가요."
+            help="매일 첫 장소에 도착하는 시각이에요. 앱을 닫으면 09:00으로 돌아가요. 공항 여유 시간도 앱을 닫으면 기본값으로 돌아가요."
             value={draftDayStart}
             fallback={draftDayStart}
             optional={false}
@@ -165,6 +252,20 @@ const styles = StyleSheet.create({
     backgroundColor: BORDER,
     marginVertical: 16,
   },
+  bufferBlock: { marginBottom: 8, paddingLeft: 12 },
+  bufferLabel: { fontSize: 14, fontWeight: '600', color: TEXT },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    backgroundColor: 'white',
+  },
+  chipSelected: { backgroundColor: ACCENT, borderColor: ACCENT },
+  chipText: { fontSize: 13, color: TEXT },
+  chipTextSelected: { color: 'white', fontWeight: '700' },
   bottomButton: {
     marginTop: 24,
     paddingVertical: 14,

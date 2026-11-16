@@ -26,11 +26,13 @@ import com.travelplanner.server.route.GoogleRoutesClient;
 import com.travelplanner.server.route.RouteDto;
 
 /**
- * 일정이 장소들의 영업시간과 맞는지 확인한다.
+ * 일정이 장소들의 영업시간·비행 시각과 맞는지 확인한다.
  *
  * <ol>
- *   <li>하루 시작 시각부터 이동·체류 시간을 더해 장소별 도착·출발 시각을 구한다.</li>
+ *   <li>하루 시작 시각부터 이동·체류 시간을 더해 장소별 도착·출발 시각을 구한다.
+ *       1일차는 공항 도착 시각 + 여유 시간 이후에만 시작할 수 있다.</li>
  *   <li>장소별 영업시간을 조회해 도착 시각에 영업 중인지, 머무는 중에 닫지는 않는지 판정한다.</li>
+ *   <li>마지막 날은 공항 출발 시각 - 여유 시간 안에 일정이 끝나는지 확인한다.</li>
  * </ol>
  *
  * 구글 영업시간 중 "정기 영업시간"만 반영한다. 공휴일·임시 휴무 같은 특별 영업시간은 반영하지 않는다.
@@ -40,6 +42,10 @@ public class ScheduleService {
 
     private static final LocalTime DEFAULT_DAY_START = LocalTime.of(9, 0);
     private static final int DEFAULT_DWELL_MINUTES = 60;
+    /** 공항 도착 후 입국 수속·이동에 쓰는 여유 시간(분)의 기본값. 1일차 시작 시각에 더한다. */
+    static final int DEFAULT_ARRIVAL_BUFFER_MINUTES = 120;
+    /** 공항 출발 전에 미리 도착해 있어야 하는 여유 시간(분)의 기본값. 마지막 날 마감 시각에서 뺀다. */
+    static final int DEFAULT_DEPARTURE_BUFFER_MINUTES = 180;
     /** 한 번에 확인할 수 있는 서로 다른 장소 수. 구글 호출 요금을 막기 위한 상한이다. */
     private static final int MAX_PLACES = 100;
 
@@ -56,9 +62,17 @@ public class ScheduleService {
     public ScheduleDto.ValidateResponse validate(ScheduleDto.ValidateRequest request) {
         LocalDate startDate = parseDate(request.startDate());
         LocalTime dayStart = parseTime(request.dayStartTime());
+        LocalTime arrival = parseOptionalTime(request.arrivalTime(), "공항 도착 시각");
+        LocalTime departure = parseOptionalTime(request.departureTime(), "공항 출발 시각");
         int defaultDwell = request.defaultDwellMinutes() == null
                 ? DEFAULT_DWELL_MINUTES
                 : request.defaultDwellMinutes();
+        int arrivalBuffer = request.arrivalBufferMinutes() == null
+                ? DEFAULT_ARRIVAL_BUFFER_MINUTES
+                : request.arrivalBufferMinutes();
+        int departureBuffer = request.departureBufferMinutes() == null
+                ? DEFAULT_DEPARTURE_BUFFER_MINUTES
+                : request.departureBufferMinutes();
 
         List<ScheduleDto.Day> days = request.days().stream()
                 .sorted(Comparator.comparingInt(ScheduleDto.Day::dayNumber))
@@ -73,10 +87,15 @@ public class ScheduleService {
         }
         Map<String, Optional<OpeningHoursClient.PlaceHours>> hours = fetchAll(placeIds);
 
+        int lastDayNumber = days.get(days.size() - 1).dayNumber();
         List<ScheduleDto.DayResult> results = new ArrayList<>();
         for (ScheduleDto.Day day : days) {
             LocalDate date = startDate.plusDays(day.dayNumber() - 1L);
-            results.add(evaluateDay(day, date, dayStart, defaultDwell, hours));
+            // 도착 시각은 1일차에만, 출발 시각은 마지막 날에만 적용한다.
+            LocalTime dayArrival = day.dayNumber() == 1 ? arrival : null;
+            LocalTime dayDeparture = day.dayNumber() == lastDayNumber ? departure : null;
+            results.add(evaluateDay(day, date, dayStart, defaultDwell, dayArrival, arrivalBuffer,
+                    dayDeparture, departureBuffer, hours));
         }
 
         return new ScheduleDto.ValidateResponse(startDate.toString(), summarize(results), results);
@@ -102,6 +121,19 @@ public class ScheduleService {
         } catch (DateTimeParseException e) {
             throw new ScheduleException(HttpStatus.BAD_REQUEST,
                     "하루 시작 시각은 HH:mm 형식이어야 합니다. 예: 09:00 (" + text + ")");
+        }
+    }
+
+    /** 없어도 되는 시각. 비어 있으면 null, 형식이 틀리면 400. */
+    private LocalTime parseOptionalTime(String text, String label) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalTime.parse(text.trim());
+        } catch (DateTimeParseException e) {
+            throw new ScheduleException(HttpStatus.BAD_REQUEST,
+                    label + "는 HH:mm 형식이어야 합니다. 예: 14:30 (" + text + ")");
         }
     }
 
@@ -140,30 +172,81 @@ public class ScheduleService {
 
     // ===== 하루 평가 =====
 
+    /**
+     * @param arrival         1일차의 공항 도착 시각. 1일차가 아니거나 입력이 없으면 null
+     * @param arrivalBuffer   도착 후 여유 시간(분)
+     * @param departure       마지막 날의 공항 출발 시각. 마지막 날이 아니거나 입력이 없으면 null
+     * @param departureBuffer 출발 전 여유 시간(분)
+     */
     private ScheduleDto.DayResult evaluateDay(
             ScheduleDto.Day day,
             LocalDate date,
             LocalTime dayStart,
             int defaultDwell,
+            LocalTime arrival,
+            int arrivalBuffer,
+            LocalTime departure,
+            int departureBuffer,
             Map<String, Optional<OpeningHoursClient.PlaceHours>> hours) {
+
+        // 첫 장소에 도착하는 시각. 도착 시각이 있으면 "도착 + 여유 시간"이 더 늦을 때만 그쪽을 따른다.
+        LocalDateTime windowStart = date.atTime(dayStart);
+        if (arrival != null) {
+            LocalDateTime afterArrival = date.atTime(arrival).plusMinutes(arrivalBuffer);
+            if (afterArrival.isAfter(windowStart)) {
+                windowStart = afterArrival;
+            }
+        }
+        // 일정이 끝나야 하는 시각. 출발 시각이 없으면 제한이 없다.
+        LocalDateTime windowEnd = departure == null
+                ? null
+                : date.atTime(departure).minusMinutes(departureBuffer);
+
+        String startText = clockOf(windowStart, date);
+        String endText = windowEnd == null ? null : clockOf(windowEnd, date);
 
         List<ScheduleDto.Stop> stops = day.stops();
         if (stops.isEmpty()) {
-            return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), List.of());
+            return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText, List.of());
         }
 
         List<Integer> dwell = stops.stream()
                 .map(stop -> stop.dwellMinutes() == null ? defaultDwell : stop.dwellMinutes())
                 .toList();
         List<ScheduleCalculator.Visit> visits =
-                ScheduleCalculator.compute(date.atTime(dayStart), dwell, resolveLegs(day));
+                ScheduleCalculator.compute(windowStart, dwell, resolveLegs(day));
 
         List<ScheduleDto.StopResult> results = new ArrayList<>();
         for (int i = 0; i < stops.size(); i++) {
             String placeId = stops.get(i).placeId();
-            results.add(evaluateStop(placeId, visits.get(i), dwell.get(i), hours.get(placeId)));
+            ScheduleCalculator.Visit visit = visits.get(i);
+            ScheduleDto.StopResult result = evaluateStop(placeId, visit, dwell.get(i), hours.get(placeId));
+            if (windowEnd != null && visit.departure().isAfter(windowEnd)) {
+                result = withWindowMessage(result,
+                        "출발 일정 초과 (" + clockOf(visit.departure(), date) + " 종료)");
+            }
+            results.add(result);
         }
-        return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), results);
+        return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText, results);
+    }
+
+    /** "HH:mm". 그날 날짜가 아니면 "다음날 01:00", "전날 23:00" 처럼 붙인다. */
+    private static String clockOf(LocalDateTime time, LocalDate day) {
+        String clock = time.format(CLOCK);
+        if (time.toLocalDate().isAfter(day)) {
+            return "다음날 " + clock;
+        }
+        if (time.toLocalDate().isBefore(day)) {
+            return "전날 " + clock;
+        }
+        return clock;
+    }
+
+    private ScheduleDto.StopResult withWindowMessage(ScheduleDto.StopResult base, String windowMessage) {
+        return new ScheduleDto.StopResult(
+                base.placeId(), base.name(), base.date(), base.arrivalTime(), base.departureTime(),
+                base.status(), base.hoursText(), base.weeklyHours(), base.minutesUntilClose(),
+                base.message(), windowMessage);
     }
 
     /** 장소 사이 이동 시간(초). 요청에 있으면 그대로 쓰고, 없으면 서버가 경로를 계산한다. */
@@ -247,7 +330,7 @@ public class ScheduleService {
             String status, String hoursText, List<String> weeklyHours, Integer minutesUntilClose, String message) {
         return new ScheduleDto.StopResult(
                 placeId, name, date, arrivalTime, departureTime, status, hoursText, weeklyHours,
-                minutesUntilClose, message);
+                minutesUntilClose, message, null);
     }
 
     private ScheduleDto.Summary summarize(List<ScheduleDto.DayResult> days) {
@@ -255,6 +338,7 @@ public class ScheduleService {
         int closesDuringVisit = 0;
         int closed = 0;
         int unknown = 0;
+        int overWindow = 0;
         for (ScheduleDto.DayResult day : days) {
             for (ScheduleDto.StopResult stop : day.stops()) {
                 switch (stop.status()) {
@@ -263,8 +347,11 @@ public class ScheduleService {
                     case ScheduleDto.STATUS_CLOSED -> closed++;
                     default -> unknown++;
                 }
+                if (stop.windowMessage() != null) {
+                    overWindow++;
+                }
             }
         }
-        return new ScheduleDto.Summary(open, closesDuringVisit, closed, unknown);
+        return new ScheduleDto.Summary(open, closesDuringVisit, closed, unknown, overWindow);
     }
 }

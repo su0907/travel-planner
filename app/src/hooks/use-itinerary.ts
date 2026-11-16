@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { fetchOverview, fetchRoute, splitPlaces, type Place, type TripInfo } from '@/lib/api';
+import {
+  fetchDayLegs,
+  fetchRoute,
+  splitPlaces,
+  type DayLegs,
+  type Place,
+  type TripInfo,
+} from '@/lib/api';
 import {
   addEmptyDay,
   addPlaceToDay,
@@ -17,7 +24,7 @@ import {
   totalPlaceCount,
   type Days,
 } from '@/lib/days';
-import { overviewKey, type OverviewData } from '@/lib/overview';
+import { buildOverview, overviewKey, worstMode, type OverviewData } from '@/lib/overview';
 import { daysBetween } from '@/lib/schedule';
 import {
   buildStops,
@@ -31,6 +38,10 @@ const MAX_CACHED_ROUTES = 50;
 const MAX_CACHED_OVERVIEWS = 20;
 /** 하루 시작 시각의 기본값 */
 export const DEFAULT_DAY_START_TIME = '09:00';
+/** 공항 도착 후 첫 일정까지의 여유 시간(분) 기본값 */
+export const DEFAULT_ARRIVAL_BUFFER_MINUTES = 120;
+/** 마지막 일정이 끝나야 하는, 공항 출발 전 여유 시간(분) 기본값 */
+export const DEFAULT_DEPARTURE_BUFFER_MINUTES = 180;
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : '알 수 없는 오류';
@@ -43,11 +54,12 @@ function errorMessage(e: unknown): string {
  *   같은 순서로 이미 계산한 정상 경로는 다시 요청하지 않고 재사용한다.
  * - optimizeOrder()는 지금 일차의 경유지 순서를 서버가 최적화하게 한다.
  * - splitIntoDays()는 담은 장소 전체를 가까운 것끼리 묶어 일차를 새로 만든다.
- * - showOverview()는 모든 일차를 이어서 보는 "전체 일정" 보기로 바꾼다(일차 사이 이동 구간 포함).
+ * - showOverview()는 모든 일차를 한 번에 보는 "전체 일정" 보기로 바꾼다. 경로는 일차별로 따로 구한다
+ *   (일차 사이 이동은 계산하지 않고, 이미 계산해 둔 일차의 경로는 다시 요청하지 않고 재사용한다).
  *   전체 보기에서는 목록을 고칠 수 없고, 일차를 고르면 그 일차 보기로 돌아간다.
  * - 저장한 일정과 연결된 경우 tripId/tripTitle을 갖는다(덮어쓰기 저장에 사용).
  * - destination/startDate/arrivalTime/departureTime 은 여행 정보로 일정과 함께 저장한다.
- *   dayStartTime 은 이번 실행에서만 기억하는 설정이다.
+ *   dayStartTime 과 공항 여유 시간(arrivalBufferMinutes/departureBufferMinutes)은 이번 실행에서만 기억하는 설정이다.
  * - 여행 종료 날짜는 따로 두지 않는다. 시작 날짜 + (일차 수 - 1) 이다.
  *   그래서 일차를 더하거나 지우면 종료 날짜도 따라간다.
  * - startNewTrip()은 새 여행을 시작한다(기간만큼 빈 일차를 만든다).
@@ -78,12 +90,16 @@ export function useItinerary() {
   const [tripId, setTripId] = useState<number | null>(null);
   const [tripTitle, setTripTitle] = useState<string | null>(null);
 
-  // 여행 정보: 목적지·시작 날짜·공항 도착/출발 시각은 일정과 함께 저장한다. 하루 시작 시각은 이번 실행에서만 기억한다.
+  // 여행 정보: 목적지·시작 날짜·공항 도착/출발 시각은 일정과 함께 저장한다. 하루 시작 시각과 공항 여유 시간은 이번 실행에서만 기억한다.
   const [destination, setDestination] = useState<string | null>(null);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [arrivalTime, setArrivalTime] = useState<string | null>(null);
   const [departureTime, setDepartureTime] = useState<string | null>(null);
   const [dayStartTime, setDayStartTime] = useState(DEFAULT_DAY_START_TIME);
+  const [arrivalBufferMinutes, setArrivalBufferMinutes] = useState(DEFAULT_ARRIVAL_BUFFER_MINUTES);
+  const [departureBufferMinutes, setDepartureBufferMinutes] = useState(
+    DEFAULT_DEPARTURE_BUFFER_MINUTES,
+  );
 
   const activeDay = clampDay(activeDayRaw, days);
   const places = days[activeDay];
@@ -137,7 +153,7 @@ export function useItinerary() {
     setOverviewRequested(false);
   }, []);
 
-  /** 모든 일차를 이어서 보는 전체 일정 보기로 바꾼다. */
+  /** 모든 일차를 한 번에 보는 전체 일정 보기로 바꾼다. */
   const showOverview = useCallback(() => setOverviewRequested(true), []);
 
   const addDay = useCallback(() => {
@@ -164,6 +180,8 @@ export function useItinerary() {
     setStartDate(null);
     setArrivalTime(null);
     setDepartureTime(null);
+    setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
+    setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
   }, []);
 
   // ---------- 저장 연결 ----------
@@ -184,6 +202,8 @@ export function useItinerary() {
       setStartDate(info.startDate);
       setArrivalTime(info.arrivalTime);
       setDepartureTime(info.departureTime);
+      setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
+      setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
     },
     [],
   );
@@ -213,6 +233,8 @@ export function useItinerary() {
       setStartDate(settings.startDate);
       setArrivalTime(settings.arrivalTime);
       setDepartureTime(settings.departureTime);
+      setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
+      setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
     },
     [],
   );
@@ -228,6 +250,8 @@ export function useItinerary() {
       arrivalTime: string | null;
       departureTime: string | null;
       dayStartTime: string;
+      arrivalBufferMinutes: number;
+      departureBufferMinutes: number;
     }): number => {
       const count = Math.min(MAX_DAYS, daysBetween(settings.startDate, settings.endDate) + 1);
       const resized = resizeDays(days, count);
@@ -236,6 +260,8 @@ export function useItinerary() {
       setArrivalTime(settings.arrivalTime);
       setDepartureTime(settings.departureTime);
       setDayStartTime(settings.dayStartTime);
+      setArrivalBufferMinutes(settings.arrivalBufferMinutes);
+      setDepartureBufferMinutes(settings.departureBufferMinutes);
       return resized.moved;
     },
     [days],
@@ -329,7 +355,7 @@ export function useItinerary() {
       });
   }, [places, rememberRoute]);
 
-  // ---------- 전체 일정 경로 (모든 일차를 이어서) ----------
+  // ---------- 전체 일정 경로 (일차별로 따로) ----------
   const rememberOverview = useCallback((data: OverviewData) => {
     if (data.mode !== 'DRIVE') return;
     const cache = overviewCache.current;
@@ -340,13 +366,37 @@ export function useItinerary() {
     cache.set(data.key, data);
   }, []);
 
+  /**
+   * 한 일차의 구간을 구한다. 그 일차를 보면서 이미 계산해 둔 경로가 있으면 요청하지 않고 쓴다.
+   * 그래서 일차 하나만 고쳐도 바뀐 일차만 다시 계산한다.
+   */
+  const loadDayLegs = useCallback(
+    async (day: Place[]): Promise<DayLegs> => {
+      if (day.length < 2) return { legs: [], mode: 'DRIVE', result: null };
+
+      const key = routeKey(day);
+      const cached = routeCache.current.get(key);
+      if (cached) {
+        return { legs: cached.result.legs, mode: cached.result.mode ?? 'DRIVE', result: null };
+      }
+
+      const fetched = await fetchDayLegs(day);
+      if (fetched.result) {
+        rememberRoute(key, { result: fetched.result, stops: buildStops(day, fetched.result) });
+      }
+      return fetched;
+    },
+    [rememberRoute],
+  );
+
   useEffect(() => {
     if (!overview) return;
 
     const id = ++overviewRequestId.current;
     setOverviewError(null);
 
-    if (totalPlaces < 2) {
+    // 경로를 구할 일차(장소 2곳 이상)가 하나도 없으면 오류 없이 장소 목록만 보여 준다.
+    if (!days.some((day) => day.length >= 2)) {
       setOverviewResult(null);
       setOverviewLoading(false);
       return;
@@ -360,9 +410,14 @@ export function useItinerary() {
     }
 
     setOverviewLoading(true);
-    fetchOverview(days)
-      .then((data) => {
+    Promise.all(days.map((day) => loadDayLegs(day)))
+      .then((perDay) => {
         if (id !== overviewRequestId.current) return;
+        const data = buildOverview(
+          days,
+          perDay.map((d) => d.legs),
+          worstMode(perDay.map((d) => d.mode)),
+        );
         rememberOverview(data);
         setOverviewResult(data);
       })
@@ -373,7 +428,7 @@ export function useItinerary() {
       .finally(() => {
         if (id === overviewRequestId.current) setOverviewLoading(false);
       });
-  }, [overview, days, currentOverviewKey, totalPlaces, rememberOverview]);
+  }, [overview, days, currentOverviewKey, loadDayLegs, rememberOverview]);
 
   // ---------- 최적 순서 (지금 일차) ----------
   const canOptimize = !overview && places.length >= MIN_PLACES_FOR_OPTIMIZE;
@@ -441,6 +496,8 @@ export function useItinerary() {
     arrivalTime,
     departureTime,
     dayStartTime,
+    arrivalBufferMinutes,
+    departureBufferMinutes,
     applyTripSettings,
     startNewTrip,
     hasPlace,

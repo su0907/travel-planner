@@ -23,7 +23,7 @@ import { useScheduleCheck } from '@/hooks/use-schedule-check';
 import { useTripStorage } from '@/hooks/use-trip-storage';
 import type { Place } from '@/lib/api';
 import { regionFor } from '@/lib/cities';
-import { CONNECTOR_COLOR, dayColor } from '@/lib/overview';
+import { dayColor } from '@/lib/overview';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
 
 // 하단 패널의 단계별 높이(안전 영역 제외).
@@ -48,15 +48,6 @@ type MapLine = {
   key: string;
   coords: LatLng[];
   color: string;
-  /** 일차 사이 이동처럼 눈에 띄어야 하는 선: 아래에 흰 테두리를 깔고 더 굵게 그린다. */
-  emphasized: boolean;
-};
-
-/** 선 위에 띄우는 작은 글자 표시(일차 사이 이동 구간의 "1→2일차") */
-type MapLabel = {
-  key: string;
-  coordinate: LatLng;
-  text: string;
 };
 
 /** 지도에 표시할 장소 하나(전체 보기에서는 일차별 색과 일차 번호가 붙는다) */
@@ -66,35 +57,6 @@ type MapMarker = {
   title: string;
   color?: string;
 };
-
-/** 선을 따라 전체 길이의 절반쯤 되는 지점(선 한가운데). */
-function midpointOf(coords: LatLng[]): LatLng | null {
-  if (coords.length === 0) return null;
-  if (coords.length === 1) return coords[0];
-
-  const lengths: number[] = [];
-  let total = 0;
-  for (let i = 1; i < coords.length; i++) {
-    const dLat = coords[i].latitude - coords[i - 1].latitude;
-    const dLng = coords[i].longitude - coords[i - 1].longitude;
-    const d = Math.sqrt(dLat * dLat + dLng * dLng);
-    lengths.push(d);
-    total += d;
-  }
-
-  let remaining = total / 2;
-  for (let i = 0; i < lengths.length; i++) {
-    if (remaining <= lengths[i] || i === lengths.length - 1) {
-      const t = lengths[i] === 0 ? 0 : Math.min(1, remaining / lengths[i]);
-      return {
-        latitude: coords[i].latitude + (coords[i + 1].latitude - coords[i].latitude) * t,
-        longitude: coords[i].longitude + (coords[i + 1].longitude - coords[i].longitude) * t,
-      };
-    }
-    remaining -= lengths[i];
-  }
-  return coords[coords.length - 1];
-}
 
 /** 좌표들이 너무 좁은 범위에 모여 있으면, 최소 범위를 보장하도록 가상의 점을 더한다. */
 function withMinSpan(coords: LatLng[]): LatLng[] {
@@ -180,7 +142,15 @@ export default function HomeScreen() {
     }
     if (checkAfterSettings.current) {
       checkAfterSettings.current = false;
-      void hours.check({ startDate: settings.startDate, dayStartTime: settings.dayStartTime });
+      // 방금 바꾼 설정은 아직 화면 상태에 반영되기 전이라 직접 넘긴다.
+      void hours.check({
+        startDate: settings.startDate,
+        dayStartTime: settings.dayStartTime,
+        arrivalTime: settings.arrivalTime,
+        departureTime: settings.departureTime,
+        arrivalBufferMinutes: settings.arrivalBufferMinutes,
+        departureBufferMinutes: settings.departureBufferMinutes,
+      });
     }
   };
 
@@ -266,7 +236,7 @@ export default function HomeScreen() {
     [routeData],
   );
 
-  // 지도에 그릴 선: 전체 보기면 일차별 색 경로 + 일차 사이 이동 선, 아니면 지금 일차의 구간
+  // 지도에 그릴 선: 전체 보기면 일차별 색 경로(일차 사이는 잇지 않는다), 아니면 지금 일차의 구간
   const lines = useMemo<MapLine[]>(() => {
     if (overview) {
       if (!overviewData) return [];
@@ -277,44 +247,17 @@ export default function HomeScreen() {
             key: `day-${day.dayIndex}-${i}`,
             coords: decodePolyline(leg.encodedPolyline),
             color: dayColor(day.dayIndex),
-            emphasized: false,
           });
         });
       }
-      overviewData.connectors.forEach((c, i) => {
-        out.push({
-          key: `connector-${i}`,
-          coords: decodePolyline(c.leg.encodedPolyline),
-          color: CONNECTOR_COLOR,
-          emphasized: true,
-        });
-      });
       return out;
     }
     return dayLegs.map((coords, i) => ({
       key: `leg-${i}`,
       coords,
       color: LEG_COLORS[i % LEG_COLORS.length],
-      emphasized: false,
     }));
   }, [overview, overviewData, dayLegs]);
-
-  // 일차 사이 이동 구간 한가운데에 "1→2일차" 표시를 붙인다(전체 보기에서만).
-  const connectorLabels = useMemo<MapLabel[]>(() => {
-    if (!overview || !overviewData) return [];
-    const out: MapLabel[] = [];
-    overviewData.connectors.forEach((c, i) => {
-      const middle = midpointOf(decodePolyline(c.leg.encodedPolyline));
-      if (middle) {
-        out.push({
-          key: `connector-label-${i}`,
-          coordinate: middle,
-          text: `${c.fromDay + 1}→${c.toDay + 1}일차`,
-        });
-      }
-    });
-    return out;
-  }, [overview, overviewData]);
 
   // 지도에 표시할 장소: 전체 보기면 모든 일차(일차별 색), 아니면 지금 일차
   const markers = useMemo<MapMarker[]>(() => {
@@ -379,33 +322,13 @@ export default function HomeScreen() {
         onPanDrag={Keyboard.dismiss}
         initialRegion={regionFor(itinerary.destination)}
       >
-        {/* 일차 사이 이동 선은 흰 테두리 선을 먼저 깔고 그 위에 진한 선을 그려서 지도 위에서 눈에 띄게 한다. */}
-        {lines
-          .filter((line) => line.emphasized)
-          .map((line) => (
-            <Polyline
-              key={`${line.key}-casing`}
-              coordinates={line.coords}
-              strokeWidth={11}
-              strokeColor="white"
-            />
-          ))}
-
         {lines.map((line) => (
           <Polyline
             key={line.key}
             coordinates={line.coords}
-            strokeWidth={line.emphasized ? 6 : 5}
+            strokeWidth={5}
             strokeColor={line.color}
           />
-        ))}
-
-        {connectorLabels.map((label) => (
-          <Marker key={label.key} coordinate={label.coordinate} anchor={{ x: 0.5, y: 0.5 }}>
-            <View style={styles.connectorLabel}>
-              <Text style={styles.connectorLabelText}>{label.text}</Text>
-            </View>
-          </Marker>
         ))}
 
         {markers.map((m) => (
@@ -509,6 +432,8 @@ export default function HomeScreen() {
         arrivalTime={itinerary.arrivalTime}
         departureTime={itinerary.departureTime}
         dayStartTime={itinerary.dayStartTime}
+        arrivalBufferMinutes={itinerary.arrivalBufferMinutes}
+        departureBufferMinutes={itinerary.departureBufferMinutes}
         askedForCheck={checkAfterSettings.current}
         onClose={handleCloseSettings}
         onSave={handleSaveSettings}
@@ -555,13 +480,4 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(255,255,255,0.9)',
     textShadowRadius: 4,
   },
-  connectorLabel: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: CONNECTOR_COLOR,
-    borderWidth: 2,
-    borderColor: 'white',
-  },
-  connectorLabelText: { color: 'white', fontSize: 12, fontWeight: '700' },
 });

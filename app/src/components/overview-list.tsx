@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
-import { CONNECTOR_COLOR, dayColor, type OverviewData } from '@/lib/overview';
+import { dayColor, type OverviewData } from '@/lib/overview';
 import { describeStop, type StopView } from '@/lib/schedule';
 
 type Props = {
@@ -17,7 +17,7 @@ type Props = {
   hoursStale: boolean;
 };
 
-/** 전체 일정 보기: 일차별 장소와 이동 거리·시간, 일차 사이 이동을 한 목록으로 보여 준다. */
+/** 전체 일정 보기: 일차별 장소와 이동 거리·시간을 한 목록으로 보여 준다. */
 export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Props) {
   const approx = data?.mode === 'ESTIMATED' ? '약 ' : '';
   const lastFilled = days.reduce((last, day, index) => (day.length > 0 ? index : last), -1);
@@ -35,7 +35,6 @@ export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Pr
       {days.map((places, dayIndex) => {
         const color = dayColor(dayIndex);
         const summary = data?.days[dayIndex];
-        const connector = data?.connectors.find((c) => c.fromDay === dayIndex);
 
         return (
           <View key={dayIndex}>
@@ -82,14 +81,6 @@ export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Pr
                 );
               })
             )}
-
-            {connector && (
-              <View style={styles.connector}>
-                <Text style={styles.connectorText}>
-                  {`↓ ${connector.fromDay + 1}일차 → ${connector.toDay + 1}일차 이동 · ${approx}${formatKm(connector.leg.distanceMeters)} · ${approx}${formatMinutes(connector.leg.durationSeconds)}`}
-                </Text>
-              </View>
-            )}
           </View>
         );
       })}
@@ -130,14 +121,4 @@ const styles = StyleSheet.create({
   name: { fontSize: 14, fontWeight: '600' },
   muted: { fontSize: 12, color: '#6b7280' },
   hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
-  connector: {
-    marginTop: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-    backgroundColor: '#f3f4f6',
-    borderLeftWidth: 3,
-    borderLeftColor: CONNECTOR_COLOR,
-  },
-  connectorText: { fontSize: 12, color: '#374151', fontWeight: '600' },
 });

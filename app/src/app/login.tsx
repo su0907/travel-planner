@@ -138,7 +138,7 @@ export default function LoginScreen() {
                   style={styles.kakaoSymbol}
                 />
               </View>
-              <Text style={styles.kakaoText}>카카오 로그인</Text>
+              <Text style={styles.kakaoText}>Login with Kakao</Text>
             </Pressable>
           )}
           {providers.google && (
@@ -147,10 +147,13 @@ export default function LoginScreen() {
               onPress={() => void socialLogin('google')}
               disabled={busy}
             >
-              <View style={styles.socialIcon}>
-                <Text style={styles.googleG}>G</Text>
+              <View style={[styles.socialIcon, styles.googleIcon]}>
+                <Image
+                  source={require('../../assets/images/google-g.png')}
+                  style={styles.googleSymbol}
+                />
               </View>
-              <Text style={styles.googleText}>구글로 로그인</Text>
+              <Text style={styles.googleText}>Sign in with Google</Text>
             </Pressable>
           )}
           {busy && <ActivityIndicator style={styles.homeSpinner} color={MUTED} />}
@@ -311,18 +314,19 @@ const styles = StyleSheet.create({
   submitText: { color: 'white', fontSize: 16, fontWeight: '700' },
 
   socialButton: {
-    height: 54,
-    borderRadius: 12,
+    height: 48,
+    borderRadius: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
   },
-  socialIcon: { position: 'absolute', left: 12, width: 36, alignItems: 'center' },
-  kakaoButton: { backgroundColor: '#FEE500' },
-  kakaoSymbol: { width: 36, height: 36 },
+  socialIcon: { position: 'absolute', left: 12, width: 32, alignItems: 'center' },
+  kakaoButton: { backgroundColor: '#FEE500', borderRadius: 8 },
+  kakaoSymbol: { width: 32, height: 32 },
   kakaoText: { fontSize: 16, fontWeight: '500', color: 'rgba(0,0,0,0.85)' },
-  googleButton: { backgroundColor: 'white', borderWidth: 1, borderColor: BORDER },
-  googleG: { fontSize: 20, fontWeight: '800', color: '#4285F4' },
-  googleText: { fontSize: 16, fontWeight: '700', color: TEXT },
+  googleButton: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#747775', borderRadius: 4 },
+  googleIcon: { left: 6, width: 36 },
+  googleSymbol: { width: 36, height: 36 },
+  googleText: { fontSize: 14, lineHeight: 20, fontWeight: '500', color: '#1F1F1F' },
 });

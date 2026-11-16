@@ -50,7 +50,10 @@ public final class TripDto {
 
             LocalTime arrivalTime,
 
-            LocalTime departureTime) {
+            LocalTime departureTime,
+
+            @Size(max = 255, message = "공항 placeId가 너무 깁니다.")
+            String airportPlaceId) {
     }
 
     /**
@@ -65,7 +68,10 @@ public final class TripDto {
             List<@NotBlank String> placeIds,
 
             @Size(max = 50, message = "하루 장소는 최대 50개까지 가능합니다.")
-            List<@Valid StopRequest> stops) {
+            List<@Valid StopRequest> stops,
+
+            @Size(max = 255, message = "숙소 placeId가 너무 깁니다.")
+            String lodgingPlaceId) {
     }
 
     public record StopRequest(
@@ -107,7 +113,8 @@ public final class TripDto {
             String source) {
     }
 
-    public record DayView(int dayNumber, List<StopView> stops) {
+    /** lodgingPlace: 그날 밤 숙소. 정하지 않았으면 null. */
+    public record DayView(int dayNumber, PlaceView lodgingPlace, List<StopView> stops) {
     }
 
     public record Detail(
@@ -121,6 +128,7 @@ public final class TripDto {
             String timeZone,
             LocalTime arrivalTime,
             LocalTime departureTime,
+            PlaceView airportPlace,
             List<DayView> days) {
     }
 }

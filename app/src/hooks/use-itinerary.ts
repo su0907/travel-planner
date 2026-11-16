@@ -21,9 +21,11 @@ import {
   replaceDay,
   resizeDays,
   routeKey,
+  setPlaceDwell,
   totalPlaceCount,
   type Days,
 } from '@/lib/days';
+import { fitLodgings, removeLodgingAt, setLodgingFrom, type Lodgings } from '@/lib/lodging';
 import { buildOverview, overviewKey, worstMode, type OverviewData } from '@/lib/overview';
 import { daysBetween } from '@/lib/schedule';
 import {
@@ -58,7 +60,7 @@ function errorMessage(e: unknown): string {
  *   (일차 사이 이동은 계산하지 않고, 이미 계산해 둔 일차의 경로는 다시 요청하지 않고 재사용한다).
  *   전체 보기에서는 목록을 고칠 수 없고, 일차를 고르면 그 일차 보기로 돌아간다.
  * - 저장한 일정과 연결된 경우 tripId/tripTitle을 갖는다(덮어쓰기 저장에 사용).
- * - destination/startDate/arrivalTime/departureTime 은 여행 정보로 일정과 함께 저장한다.
+ * - destination/startDate/arrivalTime/departureTime/공항(airport)은 여행 정보로, 일차별 숙소(lodgings)는 일차와 함께 저장한다.
  *   dayStartTime 과 공항 여유 시간(arrivalBufferMinutes/departureBufferMinutes)은 이번 실행에서만 기억하는 설정이다.
  * - 여행 종료 날짜는 따로 두지 않는다. 시작 날짜 + (일차 수 - 1) 이다.
  *   그래서 일차를 더하거나 지우면 종료 날짜도 따라간다.
@@ -96,6 +98,9 @@ export function useItinerary() {
   const [arrivalTime, setArrivalTime] = useState<string | null>(null);
   const [departureTime, setDepartureTime] = useState<string | null>(null);
   const [dayStartTime, setDayStartTime] = useState(DEFAULT_DAY_START_TIME);
+  // 공항과 일차별 그날 밤 숙소(lodgings[i] = (i+1)일차 밤). 일정 시간 계산의 출발·도착 지점으로 쓴다.
+  const [airport, setAirport] = useState<Place | null>(null);
+  const [lodgingsRaw, setLodgingsRaw] = useState<Lodgings>([]);
   const [arrivalBufferMinutes, setArrivalBufferMinutes] = useState(DEFAULT_ARRIVAL_BUFFER_MINUTES);
   const [departureBufferMinutes, setDepartureBufferMinutes] = useState(
     DEFAULT_DEPARTURE_BUFFER_MINUTES,
@@ -104,6 +109,12 @@ export function useItinerary() {
   const activeDay = clampDay(activeDayRaw, days);
   const places = days[activeDay];
   const totalPlaces = totalPlaceCount(days);
+
+  // 일차 수가 바뀌면 숙소 목록도 그 길이에 맞춘다(일차를 지우는 경우는 removeDay 가 먼저 해당 일차를 뺀다).
+  const lodgings = useMemo(() => fitLodgings(lodgingsRaw, days.length), [lodgingsRaw, days.length]);
+  useEffect(() => {
+    setLodgingsRaw((prev) => fitLodgings(prev, days.length));
+  }, [days.length]);
 
   // 일차가 하나뿐이면 전체 보기가 의미 없으니 자동으로 끈다.
   const overview = overviewRequested && days.length > 1;
@@ -146,6 +157,23 @@ export function useItinerary() {
     [activeDay],
   );
 
+  /** 장소의 체류 시간(분)을 바꾼다. null 이면 기본값으로 되돌린다. 경로는 다시 계산하지 않는다. */
+  const setDwell = useCallback(
+    (placeId: string, minutes: number | null) =>
+      setDays((prev) => setPlaceDwell(prev, placeId, minutes)),
+    [],
+  );
+
+  /**
+   * dayIndex(0부터) 일차 밤의 숙소를 정한다. place 가 null 이면 비운다.
+   * 뒤 일차가 비어 있거나 같은 숙소였다면 함께 바뀐다(다른 숙소가 나오면 거기서 멈춘다).
+   */
+  const setLodging = useCallback(
+    (dayIndex: number, place: Place | null) =>
+      setLodgingsRaw((prev) => setLodgingFrom(prev, dayIndex, place, days.length)),
+    [days.length],
+  );
+
   // ---------- 일차 조작 ----------
   /** 일차를 고른다. 전체 보기 중이었다면 그 일차 보기로 돌아간다. */
   const selectDay = useCallback((index: number) => {
@@ -166,6 +194,7 @@ export function useItinerary() {
   /** 일차를 지운다(그 일차의 장소도 함께). 마지막 하나는 지울 수 없다. */
   const removeDay = useCallback((index: number) => {
     setDays((prev) => removeDayAt(prev, index));
+    setLodgingsRaw((prev) => removeLodgingAt(prev, index));
     setActiveDay((prevActive) => (index < prevActive ? prevActive - 1 : prevActive));
   }, []);
 
@@ -182,6 +211,8 @@ export function useItinerary() {
     setDepartureTime(null);
     setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
     setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
+    setAirport(null);
+    setLodgingsRaw([]);
   }, []);
 
   // ---------- 저장 연결 ----------
@@ -192,7 +223,13 @@ export function useItinerary() {
 
   /** 저장해 둔 일정을 불러와 일차 전체를 통째로 바꾼다. */
   const loadDays = useCallback(
-    (next: Days, id: number, title: string, info: TripInfo) => {
+    (
+      next: Days,
+      id: number,
+      title: string,
+      info: TripInfo,
+      extra: { airport: Place | null; lodgings: Lodgings },
+    ) => {
       setDays(next.length > 0 ? next : [[]]);
       setActiveDay(0);
       setOverviewRequested(false);
@@ -204,6 +241,8 @@ export function useItinerary() {
       setDepartureTime(info.departureTime);
       setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
       setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
+      setAirport(extra.airport);
+      setLodgingsRaw(extra.lodgings);
     },
     [],
   );
@@ -235,6 +274,8 @@ export function useItinerary() {
       setDepartureTime(settings.departureTime);
       setArrivalBufferMinutes(DEFAULT_ARRIVAL_BUFFER_MINUTES);
       setDepartureBufferMinutes(DEFAULT_DEPARTURE_BUFFER_MINUTES);
+      setAirport(null);
+      setLodgingsRaw([]);
     },
     [],
   );
@@ -252,6 +293,7 @@ export function useItinerary() {
       dayStartTime: string;
       arrivalBufferMinutes: number;
       departureBufferMinutes: number;
+      airport: Place | null;
     }): number => {
       const count = Math.min(MAX_DAYS, daysBetween(settings.startDate, settings.endDate) + 1);
       const resized = resizeDays(days, count);
@@ -262,6 +304,7 @@ export function useItinerary() {
       setDayStartTime(settings.dayStartTime);
       setArrivalBufferMinutes(settings.arrivalBufferMinutes);
       setDepartureBufferMinutes(settings.departureBufferMinutes);
+      setAirport(settings.airport);
       return resized.moved;
     },
     [days],
@@ -498,6 +541,9 @@ export function useItinerary() {
     dayStartTime,
     arrivalBufferMinutes,
     departureBufferMinutes,
+    airport,
+    lodgings,
+    setLodging,
     applyTripSettings,
     startNewTrip,
     hasPlace,
@@ -505,6 +551,7 @@ export function useItinerary() {
     removePlace,
     movePlace,
     moveToDay,
+    setDwell,
     selectDay,
     showOverview,
     addDay,

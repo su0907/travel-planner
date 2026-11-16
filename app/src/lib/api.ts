@@ -6,6 +6,8 @@ export type Place = {
   address: string;
   latitude: number;
   longitude: number;
+  /** 이 장소에서 머무는 시간(분). 정하지 않았으면 없음(기본 체류 시간을 쓴다). 일정에 담은 장소에만 쓴다. */
+  dwellMinutes?: number;
 };
 
 export type Leg = {
@@ -55,9 +57,13 @@ export type TripDetail = {
   arrivalTime: string | null;
   /** 마지막 날 공항 출발 시각(목적지 현지). */
   departureTime: string | null;
+  /** 공항. 정하지 않았으면 null. 조회에 실패하면 name 등이 null. */
+  airportPlace?: TripPlace | null;
   days: {
     dayNumber: number;
-    stops: { order: number; place: TripPlace }[];
+    /** 그날 밤 숙소. 정하지 않았으면 null. */
+    lodgingPlace?: TripPlace | null;
+    stops: { order: number; place: TripPlace; dwellMinutes?: number | null }[];
   }[];
 };
 
@@ -99,6 +105,11 @@ export async function searchPlaces(query: string): Promise<Place[]> {
     maxResults: 10,
   });
   return data.places ?? [];
+}
+
+/** placeId 하나의 이름·주소·좌표를 서버(Places API)에서 가져온다. 지도에서 누른 장소의 주소를 채울 때 쓴다. */
+export function fetchPlaceDetails(placeId: string): Promise<Place> {
+  return request<Place>('GET', `/api/places/${encodeURIComponent(placeId)}`);
 }
 
 // ===== 경로 =====
@@ -216,6 +227,10 @@ export type ScheduleResult = {
     windowStart: string;
     /** 그날 일정이 끝나야 하는 시각. 마지막 날에 출발 시각을 넣었을 때만 값이 있다. */
     windowEnd: string | null;
+    /** 출발지(공항·숙소)에서 첫 장소까지 이동 시간(분). 출발지를 쓰지 않았으면 null. */
+    startTravelMinutes: number | null;
+    /** 마지막 장소에서 공항까지 이동 시간(분). 쓰지 않았으면 null. */
+    endTravelMinutes: number | null;
     stops: ScheduleStop[];
   }[];
 };
@@ -232,7 +247,14 @@ export type ScheduleRequest = {
   /** 공항 출발 전에 미리 도착해 있어야 하는 여유 시간(분). 생략하면 서버 기본값(180) */
   departureBufferMinutes?: number;
   defaultDwellMinutes: number;
-  days: { dayNumber: number; stops: { placeId: string }[] }[];
+  days: {
+    dayNumber: number;
+    stops: { placeId: string; dwellMinutes?: number }[];
+    /** 그날 출발하는 곳(공항·숙소)의 placeId. 없으면 null */
+    startPlaceId?: string | null;
+    /** 그날 마지막으로 가야 하는 곳(공항)의 placeId. 없으면 null */
+    endPlaceId?: string | null;
+  }[];
 };
 
 /**
@@ -251,17 +273,30 @@ export type TripInfo = {
   startDate: string | null;
   arrivalTime: string | null;
   departureTime: string | null;
+  /** 공항의 placeId. 정하지 않았으면 null. */
+  airportPlaceId: string | null;
 };
 
+/** 저장할 장소 하나. 체류 시간을 정하지 않았으면 null. */
+export type SaveStop = { placeId: string; dwellMinutes: number | null };
+
+/** 저장할 하루. lodgingPlaceId 는 그날 밤 숙소(정하지 않았으면 null). */
+export type SaveDay = { stops: SaveStop[]; lodgingPlaceId: string | null };
+
 /** days[0] = 1일차. 일차 번호는 순서대로 1부터 매긴다. */
-function toSaveBody(title: string, days: string[][], info: TripInfo) {
+function toSaveBody(title: string, days: SaveDay[], info: TripInfo) {
   return {
     title,
     destination: info.destination,
     startDate: info.startDate,
     arrivalTime: info.arrivalTime,
     departureTime: info.departureTime,
-    days: days.map((placeIds, index) => ({ dayNumber: index + 1, placeIds })),
+    airportPlaceId: info.airportPlaceId,
+    days: days.map((day, index) => ({
+      dayNumber: index + 1,
+      lodgingPlaceId: day.lodgingPlaceId,
+      stops: day.stops.map((s) => ({ placeId: s.placeId, dwellMinutes: s.dwellMinutes })),
+    })),
   };
 }
 
@@ -275,7 +310,7 @@ export function getTrip(id: number): Promise<TripDetail> {
 
 export function createTrip(
   title: string,
-  days: string[][],
+  days: SaveDay[],
   info: TripInfo,
 ): Promise<TripSummary> {
   return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days, info));
@@ -284,7 +319,7 @@ export function createTrip(
 export function updateTrip(
   id: number,
   title: string,
-  days: string[][],
+  days: SaveDay[],
   info: TripInfo,
 ): Promise<TripSummary> {
   return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days, info));

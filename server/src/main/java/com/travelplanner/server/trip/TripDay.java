@@ -36,6 +36,10 @@ public class TripDay {
     @Column(nullable = false)
     private int dayNumber;
 
+    /** 그날 밤 묵는 숙소의 placeId. 다음 날 아침 출발점이 된다. 비어 있으면 정하지 않은 것. */
+    @Column(length = 255)
+    private String lodgingPlaceId;
+
     @OneToMany(mappedBy = "day", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("orderIndex ASC")
     private List<TripStop> stops = new ArrayList<>();
@@ -43,6 +47,11 @@ public class TripDay {
     public TripDay(Trip trip, int dayNumber) {
         this.trip = trip;
         this.dayNumber = dayNumber;
+    }
+
+    /** 그날 밤 숙소를 바꾼다. null 이면 비운다. */
+    public void updateLodging(String lodgingPlaceId) {
+        this.lodgingPlaceId = lodgingPlaceId;
     }
 
     /** 현재 마지막 순서 뒤에 장소를 추가한다. */

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTrip } from '@/hooks/trip-context';
-import { validateSchedule, type ScheduleResult } from '@/lib/api';
+import { validateSchedule, type Place, type ScheduleResult } from '@/lib/api';
 import type { Days } from '@/lib/days';
+import { dayAnchors, type DayAnchor } from '@/lib/lodging';
 import { STALE_COLOR, STATUS_COLORS, weekdayIndexOf, type StopView } from '@/lib/schedule';
 
-/** 장소별 체류 시간을 따로 정하지 않았으므로 모든 장소에 같은 값을 쓴다(분). */
+/** 장소별 체류 시간을 따로 정하지 않은 장소에 쓰는 기본값(분). */
 export const DEFAULT_DWELL_MINUTES = 60;
 
 /** 한 번 확인한 뒤 일정·설정이 바뀌면, 이만큼(ms) 가만히 있을 때 자동으로 다시 확인한다. */
@@ -19,6 +20,8 @@ export type ScheduleSettings = {
   departureTime: string | null;
   arrivalBufferMinutes: number;
   departureBufferMinutes: number;
+  /** 공항의 placeId. 정하지 않았으면 null. */
+  airportPlaceId: string | null;
 };
 
 /**
@@ -32,6 +35,7 @@ export type ScheduleOverride = {
   departureTime?: string | null;
   arrivalBufferMinutes?: number;
   departureBufferMinutes?: number;
+  airport?: Place | null;
 };
 
 type Checked = {
@@ -48,8 +52,10 @@ export type HoursSummary = {
   note: string;
 };
 
-function makeKey(days: Days, settings: ScheduleSettings): string {
-  const body = days.map((day) => day.map((p) => p.placeId).join(',')).join('/');
+function makeKey(days: Days, settings: ScheduleSettings, anchors: DayAnchor[]): string {
+  const body = days
+    .map((day) => day.map((p) => `${p.placeId}:${p.dwellMinutes ?? ''}`).join(','))
+    .join('/');
   return [
     settings.startDate,
     settings.dayStartTime,
@@ -57,8 +63,14 @@ function makeKey(days: Days, settings: ScheduleSettings): string {
     settings.departureTime ?? '',
     settings.arrivalBufferMinutes,
     settings.departureBufferMinutes,
+    anchors.map((a) => `${a.startPlaceId ?? ''}>${a.endPlaceId ?? ''}`).join(','),
     body,
   ].join('|');
+}
+
+/** lodgingKey("id1,,id3")를 placeId 목록(없으면 null)으로 되돌린다. */
+function lodgingIdsOf(lodgingKey: string): (string | null)[] {
+  return lodgingKey === '' ? [] : lodgingKey.split(',').map((id) => (id === '' ? null : id));
 }
 
 function errorMessage(e: unknown): string {
@@ -76,7 +88,17 @@ function errorMessage(e: unknown): string {
  *   (확인에 실패했으면 같은 일정으로는 자동으로 다시 시도하지 않는다.)
  */
 export function useScheduleCheck(days: Days, startDate: string | null, dayStartTime: string) {
-  const { arrivalTime, departureTime, arrivalBufferMinutes, departureBufferMinutes } = useTrip();
+  const {
+    arrivalTime,
+    departureTime,
+    arrivalBufferMinutes,
+    departureBufferMinutes,
+    airport,
+    lodgings,
+  } = useTrip();
+  const airportPlaceId = airport?.placeId ?? null;
+  // 숙소가 바뀌면 키가 달라지도록 placeId 문자열로 바꿔 둔다(목록 참조는 렌더마다 같을 필요가 없다).
+  const lodgingKey = lodgings.map((p) => p?.placeId ?? '').join(',');
   const requestId = useRef(0);
 
   const [checked, setChecked] = useState<Checked | null>(null);
@@ -96,6 +118,8 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
               override.departureTime === undefined ? departureTime : override.departureTime,
             arrivalBufferMinutes: override.arrivalBufferMinutes ?? arrivalBufferMinutes,
             departureBufferMinutes: override.departureBufferMinutes ?? departureBufferMinutes,
+            airportPlaceId:
+              override.airport === undefined ? airportPlaceId : (override.airport?.placeId ?? null),
           }
         : startDate !== null
           ? {
@@ -105,12 +129,22 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
               departureTime,
               arrivalBufferMinutes,
               departureBufferMinutes,
+              airportPlaceId,
             }
           : null;
       if (settings === null || totalPlaces === 0) return;
 
+      // 일차마다 출발지(공항·전날 숙소)와 마지막 도착지(공항)를 정해 서버에 알린다.
+      const anchors = dayAnchors(
+        days.length,
+        lodgingIdsOf(lodgingKey),
+        settings.airportPlaceId,
+        settings.arrivalTime,
+        settings.departureTime,
+      );
+
       const id = ++requestId.current;
-      const key = makeKey(days, settings);
+      const key = makeKey(days, settings, anchors);
 
       setChecking(true);
       setError(null);
@@ -125,7 +159,9 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
           defaultDwellMinutes: DEFAULT_DWELL_MINUTES,
           days: days.map((day, index) => ({
             dayNumber: index + 1,
-            stops: day.map((p) => ({ placeId: p.placeId })),
+            stops: day.map((p) => ({ placeId: p.placeId, dwellMinutes: p.dwellMinutes })),
+            startPlaceId: anchors[index].startPlaceId,
+            endPlaceId: anchors[index].endPlaceId,
           })),
         });
         if (id !== requestId.current) return;
@@ -145,6 +181,8 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
       departureTime,
       arrivalBufferMinutes,
       departureBufferMinutes,
+      airportPlaceId,
+      lodgingKey,
       totalPlaces,
     ],
   );
@@ -160,9 +198,18 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
             departureTime,
             arrivalBufferMinutes,
             departureBufferMinutes,
+            airportPlaceId,
           }
         : (checked?.settings ?? null);
-    return nowSettings === null ? null : makeKey(days, nowSettings);
+    if (nowSettings === null) return null;
+    const anchors = dayAnchors(
+      days.length,
+      lodgingIdsOf(lodgingKey),
+      nowSettings.airportPlaceId,
+      nowSettings.arrivalTime,
+      nowSettings.departureTime,
+    );
+    return makeKey(days, nowSettings, anchors);
   }, [
     checked,
     days,
@@ -172,6 +219,8 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
     departureTime,
     arrivalBufferMinutes,
     departureBufferMinutes,
+    airportPlaceId,
+    lodgingKey,
   ]);
 
   /** 지금 일정·설정과 확인했을 때가 달라졌는지 */
@@ -244,12 +293,23 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
     // 어떤 시각을 기준으로 계산했는지 한 줄로 알려 준다.
     const timing: string[] = [`${checkedDate} 시작`, `매일 ${checkedTime} 출발`];
     if (checkedArrival !== null && firstDay) {
-      timing.push(`1일차는 도착 ${checkedArrival} 뒤인 ${firstDay.windowStart}부터`);
+      const travel =
+        firstDay.startTravelMinutes != null
+          ? ` (공항에서 첫 장소까지 이동 ${firstDay.startTravelMinutes}분 포함)`
+          : '';
+      timing.push(`1일차는 도착 ${checkedArrival} 뒤인 ${firstDay.windowStart}부터${travel}`);
+    }
+    if (checked.result.days.some((d, i) => i > 0 && d.startTravelMinutes != null)) {
+      timing.push('숙소를 정한 날은 숙소에서 첫 장소까지 이동 시간 포함');
     }
     if (checkedDeparture !== null && lastDay?.windowEnd) {
-      timing.push(`마지막 날은 출발 ${checkedDeparture} 전인 ${lastDay.windowEnd}까지`);
+      const travel =
+        lastDay.endTravelMinutes != null
+          ? ` (공항까지 이동 ${lastDay.endTravelMinutes}분 포함)`
+          : '';
+      timing.push(`마지막 날은 출발 ${checkedDeparture} 전인 ${lastDay.windowEnd}까지${travel}`);
     }
-    const base = `${timing.join(' · ')} · 장소당 ${DEFAULT_DWELL_MINUTES}분 기준이에요. 정기 영업시간만 반영하고, 공휴일·임시 휴무는 반영하지 않아요. 장소를 누르면 요일별 영업시간을 볼 수 있어요.`;
+    const base = `${timing.join(' · ')} · 머무는 시간은 장소별로 정한 값이고, 정하지 않은 곳은 ${DEFAULT_DWELL_MINUTES}분 기준이에요. 정기 영업시간만 반영하고, 공휴일·임시 휴무는 반영하지 않아요. 장소를 누르면 요일별 영업시간을 볼 수 있어요.`;
 
     if (stale) {
       return {

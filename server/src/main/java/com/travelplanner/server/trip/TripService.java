@@ -38,10 +38,18 @@ public class TripService {
     public TripDto.Detail get(Long id) {
         Trip trip = tripRepository.findWithDaysById(id).orElseThrow(() -> notFound(id));
 
+        // 장소·숙소·공항 모두 placeId 로만 저장했으므로 조회할 때 이름·좌표를 가져온다.
         Set<String> placeIds = trip.getDays().stream()
                 .flatMap(day -> day.getStops().stream())
                 .map(TripStop::getPlaceId)
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(HashSet::new));
+        trip.getDays().stream()
+                .map(TripDay::getLodgingPlaceId)
+                .filter(lodgingId -> lodgingId != null && !lodgingId.isBlank())
+                .forEach(placeIds::add);
+        if (trip.getAirportPlaceId() != null && !trip.getAirportPlaceId().isBlank()) {
+            placeIds.add(trip.getAirportPlaceId());
+        }
 
         Map<String, TripDto.PlaceView> places = placeIds.parallelStream()
                 .collect(Collectors.toConcurrentMap(
@@ -52,6 +60,7 @@ public class TripService {
         List<TripDto.DayView> days = trip.getDays().stream()
                 .map(day -> new TripDto.DayView(
                         day.getDayNumber(),
+                        placeViewOrNull(places, day.getLodgingPlaceId()),
                         day.getStops().stream()
                                 .map(stop -> new TripDto.StopView(
                                         stop.getOrderIndex(),
@@ -69,7 +78,15 @@ public class TripService {
                 trip.getDestination(), trip.getStartDate(), trip.getTravelMode(),
                 trip.getLodgingPlaceId(), trip.getTimeZone(),
                 trip.getArrivalTime(), trip.getDepartureTime(),
+                placeViewOrNull(places, trip.getAirportPlaceId()),
                 days);
+    }
+
+    private TripDto.PlaceView placeViewOrNull(Map<String, TripDto.PlaceView> places, String placeId) {
+        if (placeId == null || placeId.isBlank()) {
+            return null;
+        }
+        return places.get(placeId);
     }
 
     // ===== 생성 / 수정 / 삭제 =====
@@ -142,6 +159,7 @@ public class TripService {
                 blankToNull(request.timeZone()),
                 request.arrivalTime(),
                 request.departureTime());
+        trip.updateAirport(blankToNull(request.airportPlaceId()));
     }
 
     private void applyDays(Trip trip, TripDto.SaveRequest request) {
@@ -149,6 +167,7 @@ public class TripService {
                 .sorted(Comparator.comparingInt(TripDto.DayRequest::dayNumber))
                 .forEach(dayRequest -> {
                     TripDay day = new TripDay(trip, dayRequest.dayNumber());
+                    day.updateLodging(blankToNull(dayRequest.lodgingPlaceId()));
 
                     List<TripDto.StopRequest> stops = resolveStops(dayRequest);
                     stops.forEach(stop -> day.addStop(stop.placeId()));

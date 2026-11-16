@@ -89,6 +89,25 @@ export function movePlaceToDay(
   return next;
 }
 
+/**
+ * 장소의 체류 시간(분)을 바꾼다. minutes 가 null 이면 정하지 않은 상태(기본값)로 되돌린다.
+ * 장소가 없거나 값이 그대로면 입력을 그대로 돌려준다.
+ */
+export function setPlaceDwell(days: Days, placeId: string, minutes: number | null): Days {
+  for (let dayIndex = 0; dayIndex < days.length; dayIndex++) {
+    const index = days[dayIndex].findIndex((p) => p.placeId === placeId);
+    if (index < 0) continue;
+
+    const place = days[dayIndex][index];
+    if ((place.dwellMinutes ?? null) === minutes) return days;
+
+    const { dwellMinutes: _removed, ...rest } = place;
+    const updated: Place = minutes === null ? rest : { ...rest, dwellMinutes: minutes };
+    return replaceAt(days, dayIndex, replaceAt(days[dayIndex], index, updated));
+  }
+  return days;
+}
+
 export function addEmptyDay(days: Days): Days {
   return days.length >= MAX_DAYS ? days : [...days, []];
 }

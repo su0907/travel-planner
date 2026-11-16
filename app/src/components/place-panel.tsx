@@ -12,11 +12,12 @@ import {
 } from 'react-native';
 
 import { DayTabs } from '@/components/day-tabs';
+import { formatDwell } from '@/components/dwell-modal';
 import { OverviewList } from '@/components/overview-list';
 import type { Place } from '@/lib/api';
 import { MAX_DAYS, type Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
-import type { HoursCheck } from '@/hooks/use-schedule-check';
+import { DEFAULT_DWELL_MINUTES, type HoursCheck } from '@/hooks/use-schedule-check';
 import type { OverviewData } from '@/lib/overview';
 import { LEG_COLORS, type RouteData } from '@/lib/route';
 import { describeStop, settingsLabel, STALE_COLOR } from '@/lib/schedule';
@@ -82,11 +83,18 @@ type Props = {
   onMoveToDay: (placeId: string) => void;
   onOptimize: () => void;
   onSave: () => void;
-  /** 지금은 화면에 버튼이 없다(내 여행 탭이 대신한다). 호출하는 쪽을 정리할 때까지 남겨 둔다. */
-  onOpenList: () => void;
   onClear: () => void;
   onMove: (index: number, direction: -1 | 1) => void;
   onRemove: (placeId: string) => void;
+  /** 장소의 체류 시간을 고치는 창을 연다 */
+  onEditDwell: (placeId: string) => void;
+  /** 이 일차 밤의 숙소 줄을 보여 줄지(마지막 날과 전체 보기에서는 숨긴다) */
+  showLodging: boolean;
+  /** 이 일차 밤의 숙소 이름(정하지 않았으면 null) */
+  lodgingName: string | null;
+  onEditLodging: () => void;
+  /** 장소 검색 화면을 연다(빈 일차 안내의 버튼) */
+  onOpenSearch: () => void;
 };
 
 function roleLabel(index: number, total: number): string {
@@ -143,6 +151,11 @@ export function PlacePanel({
   onSave,
   onMove,
   onRemove,
+  onEditDwell,
+  showLodging,
+  lodgingName,
+  onEditLodging,
+  onOpenSearch,
 }: Props) {
   // 전체 보기면 전체 경로, 아니면 지금 일차의 경로를 기준으로 합계·안내를 보여 준다.
   const mode = (overview ? overviewData?.mode : routeData?.result.mode) ?? 'DRIVE';
@@ -295,6 +308,18 @@ export function PlacePanel({
           <Text style={styles.settingsEdit}>변경</Text>
         </Pressable>
 
+        {showLodging && (
+          <Pressable style={styles.settingsRow} onPress={onEditLodging}>
+            <Text
+              style={[styles.settingsText, lodgingName === null && styles.settingsEmpty]}
+              numberOfLines={1}
+            >
+              {lodgingName ? `숙소(이 날 밤) · ${lodgingName}` : '이 날 밤 숙소를 정해 보세요'}
+            </Text>
+            <Text style={styles.settingsEdit}>{lodgingName ? '변경' : '지정'}</Text>
+          </Pressable>
+        )}
+
         <DayTabs
           counts={dayCounts}
           active={activeDay}
@@ -350,6 +375,10 @@ export function PlacePanel({
           </Text>
         )}
 
+        {!overview && places.length === 1 && (
+          <Text style={styles.hint}>장소를 한 곳 더 담으면 이동 경로와 시간이 나와요.</Text>
+        )}
+
         {!overview && places.length >= 2 && !canOptimize && (
           <Text style={styles.hint}>
             최적 순서는 이 일차에 장소가 4곳 이상일 때 사용할 수 있어요.
@@ -380,11 +409,19 @@ export function PlacePanel({
             hoursStale={hours.stale}
           />
         ) : places.length === 0 ? (
-          <Text style={styles.empty}>
-            {totalPlaces > 0
-              ? '이 일차에 담은 장소가 없어요. 다른 일차에서 옮기거나 위 검색창에서 담아 보세요.'
-              : '위 검색창에서 장소를 검색해 하나씩 담아 보세요.'}
-          </Text>
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>
+              {totalPlaces > 0 ? '이 일차는 아직 비어 있어요' : '아직 담은 장소가 없어요'}
+            </Text>
+            <Text style={styles.empty}>
+              {totalPlaces > 0
+                ? '새 장소를 검색해 담거나, 다른 일차 탭에서 ⇄ 버튼으로 이 일차로 옮길 수 있어요.'
+                : '장소를 검색하거나, 지도에서 장소를 눌러 바로 담아 보세요. 담은 장소는 일차별로 나누고 경로까지 그려 드려요.'}
+            </Text>
+            <Pressable style={styles.emptyButton} onPress={onOpenSearch}>
+              <Text style={styles.emptyButtonText}>장소 검색</Text>
+            </Pressable>
+          </View>
         ) : (
           <ScrollView
             style={styles.listScroll}
@@ -418,6 +455,11 @@ export function PlacePanel({
                         ? `다음 장소까지 ${approx}${formatKm(leg.distanceMeters)} · ${approx}${formatMinutes(leg.durationSeconds)}`
                         : p.address}
                     </Text>
+                    <Pressable hitSlop={6} onPress={() => onEditDwell(p.placeId)}>
+                      <Text style={styles.dwellLine} numberOfLines={1}>
+                        {`머무는 시간 ${formatDwell(p.dwellMinutes ?? DEFAULT_DWELL_MINUTES)}${p.dwellMinutes === undefined ? ' (기본)' : ''}  ›`}
+                      </Text>
+                    </Pressable>
                     {stopHours && (
                       <Text style={[styles.hoursLine, { color: stopHours.color }]} numberOfLines={1}>
                         {stopHours.text}
@@ -535,7 +577,17 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     marginBottom: 6,
   },
-  empty: { fontSize: 14, color: '#6b7280', paddingTop: 16 },
+  emptyBox: { paddingTop: 14, alignItems: 'flex-start' },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 4 },
+  empty: { fontSize: 13, color: '#6b7280', lineHeight: 19 },
+  emptyButton: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 8,
+    backgroundColor: '#1d4ed8',
+  },
+  emptyButtonText: { color: 'white', fontSize: 13, fontWeight: '700' },
   list: { paddingBottom: 8 },
   row: {
     flexDirection: 'row',
@@ -557,6 +609,7 @@ const styles = StyleSheet.create({
   name: { fontSize: 15, fontWeight: '600' },
   muted: { fontSize: 12, color: '#6b7280' },
   hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
+  dwellLine: { fontSize: 12, color: '#1d4ed8', marginTop: 1 },
   weekly: { marginTop: 4, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: '#f9fafb', borderRadius: 6 },
   weeklyLine: { fontSize: 12, color: '#374151', lineHeight: 18 },
   weeklyToday: { fontWeight: '700', color: '#111827' },

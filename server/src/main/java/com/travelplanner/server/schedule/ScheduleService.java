@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -30,9 +31,11 @@ import com.travelplanner.server.route.RouteDto;
  *
  * <ol>
  *   <li>하루 시작 시각부터 이동·체류 시간을 더해 장소별 도착·출발 시각을 구한다.
- *       1일차는 공항 도착 시각 + 여유 시간 이후에만 시작할 수 있다.</li>
+ *       1일차는 공항 도착 시각 + 여유 시간 이후에만 시작할 수 있다.
+ *       출발지(공항·숙소)가 주어지면 거기서 첫 장소까지 이동 시간도 더한다.</li>
  *   <li>장소별 영업시간을 조회해 도착 시각에 영업 중인지, 머무는 중에 닫지는 않는지 판정한다.</li>
- *   <li>마지막 날은 공항 출발 시각 - 여유 시간 안에 일정이 끝나는지 확인한다.</li>
+ *   <li>마지막 날은 공항 출발 시각 - 여유 시간 안에 일정이 끝나는지 확인한다.
+ *       공항 placeId 가 주어지면 마지막 장소에서 공항까지 이동 시간도 뺀다.</li>
  * </ol>
  *
  * 구글 영업시간 중 "정기 영업시간"만 반영한다. 공휴일·임시 휴무 같은 특별 영업시간은 반영하지 않는다.
@@ -189,25 +192,48 @@ public class ScheduleService {
             int departureBuffer,
             Map<String, Optional<OpeningHoursClient.PlaceHours>> hours) {
 
-        // 첫 장소에 도착하는 시각. 도착 시각이 있으면 "도착 + 여유 시간"이 더 늦을 때만 그쪽을 따른다.
+        List<ScheduleDto.Stop> stops = day.stops();
+        String startPlaceId = blankToNull(day.startPlaceId());
+        String endPlaceId = blankToNull(day.endPlaceId());
+
+        // 첫 장소에 도착하는 시각.
+        // - 출발지가 있으면: 출발지를 떠나는 시각 + 첫 장소까지 이동 시간.
+        //   떠나는 시각은 1일차에 도착 시각이 있으면 "도착 + 여유 시간", 아니면 하루 시작 시각이다.
+        // - 출발지가 없으면: 하루 시작 시각. 도착 시각이 있으면 "도착 + 여유 시간"이 더 늦을 때만 그쪽을 따른다.
         LocalDateTime windowStart = date.atTime(dayStart);
-        if (arrival != null) {
+        Integer startTravelMinutes = null;
+        if (startPlaceId != null && !stops.isEmpty()) {
+            LocalDateTime leave = arrival != null
+                    ? date.atTime(arrival).plusMinutes(arrivalBuffer)
+                    : date.atTime(dayStart);
+            long seconds = travelSeconds(day.dayNumber(), startPlaceId, stops.get(0).placeId());
+            windowStart = roundUpToMinute(leave.plusSeconds(seconds));
+            startTravelMinutes = minutesOf(seconds);
+        } else if (arrival != null) {
             LocalDateTime afterArrival = date.atTime(arrival).plusMinutes(arrivalBuffer);
             if (afterArrival.isAfter(windowStart)) {
                 windowStart = afterArrival;
             }
         }
+
         // 일정이 끝나야 하는 시각. 출발 시각이 없으면 제한이 없다.
+        // 공항이 주어지면 마지막 장소에서 공항까지 이동 시간만큼 더 일찍 끝나야 한다.
         LocalDateTime windowEnd = departure == null
                 ? null
                 : date.atTime(departure).minusMinutes(departureBuffer);
+        Integer endTravelMinutes = null;
+        if (windowEnd != null && endPlaceId != null && !stops.isEmpty()) {
+            long seconds = travelSeconds(day.dayNumber(), stops.get(stops.size() - 1).placeId(), endPlaceId);
+            windowEnd = windowEnd.minusSeconds(seconds).truncatedTo(ChronoUnit.MINUTES);
+            endTravelMinutes = minutesOf(seconds);
+        }
 
         String startText = clockOf(windowStart, date);
         String endText = windowEnd == null ? null : clockOf(windowEnd, date);
 
-        List<ScheduleDto.Stop> stops = day.stops();
         if (stops.isEmpty()) {
-            return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText, List.of());
+            return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText,
+                    null, null, List.of());
         }
 
         List<Integer> dwell = stops.stream()
@@ -227,7 +253,40 @@ public class ScheduleService {
             }
             results.add(result);
         }
-        return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText, results);
+        return new ScheduleDto.DayResult(day.dayNumber(), date.toString(), startText, endText,
+                startTravelMinutes, endTravelMinutes, results);
+    }
+
+    /** 두 장소 사이 자동차 이동 시간(초). 같은 장소면 0, 아니면 서버가 경로를 계산한다. */
+    private long travelSeconds(int dayNumber, String fromPlaceId, String toPlaceId) {
+        if (fromPlaceId.equals(toPlaceId)) {
+            return 0;
+        }
+        RouteDto.Request request = new RouteDto.Request(
+                new RouteDto.Waypoint(null, fromPlaceId, null, null),
+                new RouteDto.Waypoint(null, toPlaceId, null, null),
+                List.of(),
+                false);
+        RouteDto.Response route = routesClient.computeRoutes(request);
+        if (route.legs() == null || route.legs().size() != 1) {
+            throw new ScheduleException(HttpStatus.BAD_GATEWAY,
+                    dayNumber + "일차: 출발지 또는 도착지까지의 이동 시간을 구하지 못했습니다.");
+        }
+        return route.legs().get(0).durationSeconds();
+    }
+
+    /** 분 단위로 올림. 화면에 보이는 시간보다 짧게 잡지 않기 위해서다. */
+    private static int minutesOf(long seconds) {
+        return (int) ((seconds + 59) / 60);
+    }
+
+    private static LocalDateTime roundUpToMinute(LocalDateTime time) {
+        LocalDateTime truncated = time.truncatedTo(ChronoUnit.MINUTES);
+        return truncated.equals(time) ? time : truncated.plusMinutes(1);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** "HH:mm". 그날 날짜가 아니면 "다음날 01:00", "전날 23:00" 처럼 붙인다. */

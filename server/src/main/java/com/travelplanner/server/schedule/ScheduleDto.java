@@ -70,6 +70,12 @@ public final class ScheduleDto {
      * legDurationsSeconds: 장소 사이 이동 시간(초), 크기는 장소 수 - 1.
      * 앱이 이미 경로를 구했다면 그 값을 보내면 서버가 경로를 다시 계산하지 않는다.
      * 생략하면 서버가 경로를 계산한다.
+     *
+     * startPlaceId: 그날 출발하는 곳(공항·숙소)의 placeId. 있으면 "출발지를 떠나는 시각 + 첫 장소까지 이동 시간"이
+     *   첫 장소 도착 시각이 된다. 떠나는 시각은 1일차에 도착 시각이 있으면 "도착 시각 + 도착 후 여유 시간",
+     *   아니면 하루 시작 시각이다. 생략하면 하루 시작 시각(또는 도착 시각 + 여유 시간 중 늦은 쪽)에 첫 장소에 도착한다.
+     * endPlaceId: 그날 마지막으로 가야 하는 곳(공항)의 placeId. 마지막 날에 출발 시각이 있을 때만 쓰며,
+     *   "마지막 장소에서 그곳까지 이동 시간"만큼 일정이 더 일찍 끝나야 한다. 생략하면 이동 시간을 따로 빼지 않는다.
      */
     public record Day(
             @Min(value = 1, message = "일차 번호는 1 이상이어야 합니다.")
@@ -80,7 +86,13 @@ public final class ScheduleDto {
             @Size(max = 50, message = "하루 장소는 최대 50개까지 가능합니다.")
             List<@Valid Stop> stops,
 
-            List<@NotNull @PositiveOrZero Long> legDurationsSeconds) {
+            List<@NotNull @PositiveOrZero Long> legDurationsSeconds,
+
+            @Size(max = 255, message = "출발지 placeId가 너무 깁니다.")
+            String startPlaceId,
+
+            @Size(max = 255, message = "도착지 placeId가 너무 깁니다.")
+            String endPlaceId) {
     }
 
     public record Stop(
@@ -121,12 +133,16 @@ public final class ScheduleDto {
      * windowStart: 그날 첫 장소에 도착하는 시각. 1일차에 도착 시각을 넣었다면 도착 시각 + 여유 시간이 반영된다.
      * windowEnd: 그날 일정이 끝나야 하는 시각. 마지막 날에 출발 시각을 넣었을 때만 값이 있고, 아니면 null.
      * 두 값은 "HH:mm"이고, 그날 날짜가 아니면 "다음날 01:00"처럼 앞에 붙는다.
+     * startTravelMinutes: 출발지(공항·숙소)에서 첫 장소까지 이동 시간(분). 출발지를 쓰지 않았으면 null.
+     * endTravelMinutes: 마지막 장소에서 공항까지 이동 시간(분). 쓰지 않았으면 null.
      */
     public record DayResult(
             int dayNumber,
             String date,
             String windowStart,
             String windowEnd,
+            Integer startTravelMinutes,
+            Integer endTravelMinutes,
             List<StopResult> stops) {
     }
 

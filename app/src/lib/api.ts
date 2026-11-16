@@ -69,14 +69,43 @@ export type TripDetail = {
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080';
 
+/** 서버가 오류로 응답했을 때의 오류. status 로 로그인 만료(401) 등을 구분한다. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+// 로그인 토큰은 인증 화면(auth-context)이 정하고, 모든 요청이 이 값을 헤더에 실어 보낸다.
+let authToken: string | null = null;
+let onUnauthorized: (() => void) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+}
+
+/** 토큰을 보냈는데 서버가 401(로그인 만료·무효)로 응답했을 때 부를 함수를 등록한다. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
 async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const sentToken = authToken;
+  if (sentToken !== null) headers.Authorization = `Bearer ${sentToken}`;
+
   const res = await fetch(`${API_URL}${path}`, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
@@ -92,9 +121,49 @@ async function request<T>(
   }
 
   if (!res.ok) {
-    throw new Error(data?.message ?? `서버 오류 (${res.status})`);
+    // 보낸 토큰이 지금도 현재 토큰일 때만 로그아웃시킨다(그 사이 새로 로그인했으면 건드리지 않는다).
+    if (res.status === 401 && sentToken !== null && sentToken === authToken) {
+      onUnauthorized?.();
+    }
+    throw new ApiError(res.status, data?.message ?? `서버 오류 (${res.status})`);
   }
   return data as T;
+}
+
+// ===== 로그인 =====
+
+export type AuthUser = { id: number; email: string | null; displayName: string };
+export type AuthResult = { token: string; user: AuthUser };
+/** 서버에서 켜져 있는 소셜 로그인. 이메일 로그인은 항상 켜져 있다. */
+export type AuthProviders = { google: boolean; kakao: boolean };
+
+export function fetchProviders(): Promise<AuthProviders> {
+  return request<AuthProviders>('GET', '/api/auth/providers');
+}
+
+export function signupWithEmail(
+  email: string,
+  password: string,
+  displayName: string | null,
+): Promise<AuthResult> {
+  return request<AuthResult>('POST', '/api/auth/signup', { email, password, displayName });
+}
+
+export function loginWithEmail(email: string, password: string): Promise<AuthResult> {
+  return request<AuthResult>('POST', '/api/auth/login', { email, password });
+}
+
+export function loginWithGoogle(idToken: string): Promise<AuthResult> {
+  return request<AuthResult>('POST', '/api/auth/google', { idToken });
+}
+
+export function loginWithKakao(accessToken: string): Promise<AuthResult> {
+  return request<AuthResult>('POST', '/api/auth/kakao', { accessToken });
+}
+
+/** 저장해 둔 토큰이 아직 유효한지 확인하고 내 정보를 가져온다. */
+export function fetchMe(): Promise<AuthUser> {
+  return request<AuthUser>('GET', '/api/auth/me');
 }
 
 // ===== 장소 검색 =====

@@ -33,7 +33,20 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
-      ]
+      ],
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.359291157558-s7ia6n5mn5mnjebcf69defa3v03r0gtq"
+        }
+      ],
+      [
+        "@react-native-seoul/kakao-login",
+        {
+          "kakaoAppKey": "8f5f82490fa0714d186e27d69b931cc3"
+        }
+      ],
+      "./plugins/with-kakao-scene-delegate"
     ],
     "experiments": {
       "typedRoutes": true,

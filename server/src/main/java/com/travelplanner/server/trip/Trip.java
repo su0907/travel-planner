@@ -12,6 +12,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.PrePersist;
@@ -21,7 +22,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "trip")
+@Table(name = "trip", indexes = @Index(name = "idx_trip_user", columnList = "user_id"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Trip {
@@ -29,6 +30,10 @@ public class Trip {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** 이 여행을 만든 사용자(app_user.id). 다른 사용자의 여행은 읽거나 고칠 수 없다. */
+    @Column(name = "user_id", nullable = false, updatable = false)
+    private Long userId;
 
     @Column(nullable = false, length = 100)
     private String title;
@@ -81,8 +86,9 @@ public class Trip {
     @OrderBy("dayNumber ASC")
     private Set<TripDay> days = new LinkedHashSet<>();
 
-    public Trip(String title) {
+    public Trip(String title, Long userId) {
         this.title = title;
+        this.userId = userId;
     }
 
     @PrePersist

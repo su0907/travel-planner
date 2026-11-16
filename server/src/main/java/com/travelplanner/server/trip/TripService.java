@@ -29,14 +29,14 @@ public class TripService {
     // ===== 목록 =====
 
     @Transactional(readOnly = true)
-    public List<TripSummary> list() {
-        return tripRepository.findSummaries();
+    public List<TripSummary> list(Long userId) {
+        return tripRepository.findSummaries(userId);
     }
 
     // ===== 상세 (장소 정보는 Google에서 조회해서 채운다) =====
 
-    public TripDto.Detail get(Long id) {
-        Trip trip = tripRepository.findWithDaysById(id).orElseThrow(() -> notFound(id));
+    public TripDto.Detail get(Long id, Long userId) {
+        Trip trip = tripRepository.findWithDaysByIdAndUserId(id, userId).orElseThrow(() -> notFound(id));
 
         // 장소·숙소·공항 모두 placeId 로만 저장했으므로 조회할 때 이름·좌표를 가져온다.
         Set<String> placeIds = trip.getDays().stream()
@@ -92,18 +92,18 @@ public class TripService {
     // ===== 생성 / 수정 / 삭제 =====
 
     @Transactional
-    public TripSummary create(TripDto.SaveRequest request) {
+    public TripSummary create(Long userId, TripDto.SaveRequest request) {
         validate(request);
-        Trip trip = new Trip(request.title().trim());
+        Trip trip = new Trip(request.title().trim(), userId);
         applyTripInfo(trip, request);
         applyDays(trip, request);
         return toSummary(tripRepository.save(trip));
     }
 
     @Transactional
-    public TripSummary update(Long id, TripDto.SaveRequest request) {
+    public TripSummary update(Long id, Long userId, TripDto.SaveRequest request) {
         validate(request);
-        Trip trip = tripRepository.findById(id).orElseThrow(() -> notFound(id));
+        Trip trip = tripRepository.findByIdAndUserId(id, userId).orElseThrow(() -> notFound(id));
         trip.update(request.title().trim());
         applyTripInfo(trip, request);
         trip.clearDays();
@@ -113,11 +113,9 @@ public class TripService {
     }
 
     @Transactional
-    public void delete(Long id) {
-        if (!tripRepository.existsById(id)) {
-            throw notFound(id);
-        }
-        tripRepository.deleteById(id);
+    public void delete(Long id, Long userId) {
+        Trip trip = tripRepository.findByIdAndUserId(id, userId).orElseThrow(() -> notFound(id));
+        tripRepository.delete(trip);
     }
 
     // ===== 내부 =====

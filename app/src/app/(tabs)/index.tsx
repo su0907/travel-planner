@@ -1,18 +1,21 @@
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useState, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCENT, BORDER, MUTED, SURFACE, TEXT } from '@/constants/palette';
 import { useOpenTrip } from '@/hooks/trip-context';
+import { usePushOnce } from '@/hooks/use-push-once';
 import { listTrips, type TripSummary } from '@/lib/api';
 import { CITIES } from '@/lib/cities';
 import { nightsLabel } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 export default function HomeScreen() {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
-  const router = useRouter();
+  const push = usePushOnce();
   const openTrip = useOpenTrip();
   const [recent, setRecent] = useState<TripSummary | null>(null);
 
@@ -45,7 +48,7 @@ export default function HomeScreen() {
         영업시간과 이동 시간까지 맞춰서 하루 일정을 짜 드려요.
       </Text>
 
-      <Pressable style={styles.primary} onPress={() => router.push('/new-trip')}>
+      <Pressable style={styles.primary} onPress={() => push('/new-trip')}>
         <Text style={styles.primaryText}>+ 새 여행 만들기</Text>
       </Pressable>
 
@@ -59,7 +62,7 @@ export default function HomeScreen() {
           <Pressable
             key={city.name}
             style={styles.city}
-            onPress={() => router.push({ pathname: '/new-trip', params: { city: city.name } })}
+            onPress={() => push({ pathname: '/new-trip', params: { city: city.name } })}
           >
             <Image source={city.image} style={StyleSheet.absoluteFill} contentFit="cover" />
             <View style={styles.cityShade} />
@@ -91,27 +94,28 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: 'white' },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.bg },
   content: { paddingHorizontal: 20, paddingBottom: 40 },
-  title: { fontSize: 28, fontWeight: '800', color: TEXT },
-  subtitle: { fontSize: 14, color: MUTED, marginTop: 6, lineHeight: 20 },
+  title: { fontSize: 28, fontWeight: '800', color: c.text },
+  subtitle: { fontSize: 14, color: c.muted, marginTop: 6, lineHeight: 20 },
   primary: {
     marginTop: 20,
     paddingVertical: 16,
     borderRadius: 14,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
     alignItems: 'center',
   },
   primaryText: { color: 'white', fontSize: 17, fontWeight: '700' },
-  section: { marginTop: 28, marginBottom: 12, fontSize: 18, fontWeight: '700', color: TEXT },
+  section: { marginTop: 28, marginBottom: 12, fontSize: 18, fontWeight: '700', color: c.text },
   cities: { gap: 12, paddingRight: 20 },
   city: {
     width: 140,
     height: 190,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: SURFACE,
+    backgroundColor: c.surface,
     justifyContent: 'flex-end',
   },
   // 사진 위에 깔아서 아래쪽 글자가 잘 읽히게 한다.
@@ -131,12 +135,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: 14,
-    backgroundColor: SURFACE,
+    backgroundColor: c.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: BORDER,
+    borderColor: c.border,
   },
   recentText: { flex: 1, paddingRight: 8 },
-  recentTitle: { fontSize: 16, fontWeight: '700', color: TEXT },
-  recentMeta: { fontSize: 13, color: MUTED, marginTop: 3 },
-  recentGo: { fontSize: 13, fontWeight: '700', color: ACCENT },
+  recentTitle: { fontSize: 16, fontWeight: '700', color: c.text },
+  recentMeta: { fontSize: 13, color: c.muted, marginTop: 3 },
+  recentGo: { fontSize: 13, fontWeight: '700', color: c.accent },
 });

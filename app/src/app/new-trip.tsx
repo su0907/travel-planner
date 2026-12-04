@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -14,10 +14,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PeriodCalendar } from '@/components/period-calendar';
 import { TimeRow } from '@/components/time-row';
-import { ACCENT, BORDER, MUTED, SURFACE, TEXT } from '@/constants/palette';
 import { useTrip } from '@/hooks/trip-context';
 import { CITIES } from '@/lib/cities';
 import { nightsLabel, tomorrow, daysBetween } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 const STEP_TITLES = ['어디로 가세요?', '언제 가세요?', '항공 시각이 정해졌나요?'];
 const LAST_STEP = STEP_TITLES.length - 1;
@@ -26,6 +26,8 @@ const DEFAULT_DEPARTURE = '18:00';
 
 /** 새 여행을 만드는 단계별 화면: 목적지 → 기간 → 항공 시각(선택). */
 export default function NewTripScreen() {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const itinerary = useTrip();
@@ -86,22 +88,22 @@ export default function NewTripScreen() {
               value={destination}
               onChangeText={setDestination}
               placeholder="도시 이름 (예: 오키나와)"
-              placeholderTextColor="#9ca3af"
+              placeholderTextColor={c.faint}
               returnKeyType="next"
               onSubmitEditing={next}
               autoFocus={!city}
             />
             <View style={styles.chips}>
-              {CITIES.map((c) => {
-                const selected = destination.trim() === c.name;
+              {CITIES.map((city) => {
+                const selected = destination.trim() === city.name;
                 return (
                   <Pressable
-                    key={c.name}
+                    key={city.name}
                     style={[styles.chip, selected && styles.chipOn]}
-                    onPress={() => setDestination(c.name)}
+                    onPress={() => setDestination(city.name)}
                   >
                     <Text style={[styles.chipText, selected && styles.chipTextOn]}>
-                      {c.name}
+                      {city.name}
                     </Text>
                   </Pressable>
                 );
@@ -174,8 +176,9 @@ export default function NewTripScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: 'white' },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.bg },
   top: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -184,61 +187,61 @@ const styles = StyleSheet.create({
     paddingTop: 20,
   },
   progress: { flexDirection: 'row', gap: 6, flex: 1, marginRight: 20 },
-  bar: { flex: 1, height: 4, borderRadius: 2, backgroundColor: BORDER },
-  barOn: { backgroundColor: ACCENT },
-  close: { fontSize: 15, color: MUTED },
+  bar: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.border },
+  barOn: { backgroundColor: c.accent },
+  close: { fontSize: 15, color: c.muted },
   body: { paddingHorizontal: 20, paddingTop: 24, paddingBottom: 24 },
-  title: { fontSize: 26, fontWeight: '800', color: TEXT, marginBottom: 16 },
-  help: { fontSize: 13, color: MUTED, marginBottom: 12, lineHeight: 19 },
+  title: { fontSize: 26, fontWeight: '800', color: c.text, marginBottom: 16 },
+  help: { fontSize: 13, color: c.muted, marginBottom: 12, lineHeight: 19 },
   input: {
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: c.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 14,
     fontSize: 17,
-    color: TEXT,
+    color: c.text,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 20,
-    backgroundColor: SURFACE,
+    backgroundColor: c.surface,
   },
-  chipOn: { backgroundColor: ACCENT },
-  chipText: { fontSize: 14, color: TEXT, fontWeight: '600' },
+  chipOn: { backgroundColor: c.accent },
+  chipText: { fontSize: 14, color: c.text, fontWeight: '600' },
   chipTextOn: { color: 'white' },
   summary: {
     marginTop: 20,
     padding: 14,
     borderRadius: 12,
-    backgroundColor: SURFACE,
+    backgroundColor: c.surface,
     alignItems: 'center',
   },
-  summaryText: { fontSize: 15, fontWeight: '700', color: TEXT },
+  summaryText: { fontSize: 15, fontWeight: '700', color: c.text },
   footer: {
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 20,
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: BORDER,
+    borderTopColor: c.border,
   },
   back: {
     paddingHorizontal: 22,
     paddingVertical: 15,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: c.border,
     justifyContent: 'center',
   },
-  backText: { fontSize: 16, fontWeight: '600', color: TEXT },
+  backText: { fontSize: 16, fontWeight: '600', color: c.text },
   next: {
     flex: 1,
     paddingVertical: 15,
     borderRadius: 12,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
     alignItems: 'center',
   },
   nextDisabled: { opacity: 0.4 },

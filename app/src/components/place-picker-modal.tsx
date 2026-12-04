@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -11,8 +11,8 @@ import {
   View,
 } from 'react-native';
 
-import { ACCENT, BORDER, MUTED, TEXT } from '@/constants/palette';
 import { searchPlaces, type Place } from '@/lib/api';
+import { useColors, type Colors } from '@/hooks/theme';
 
 type Props = {
   visible: boolean;
@@ -44,6 +44,8 @@ export function PlacePickerModal({
   onPick,
   onClear,
 }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const [query, setQuery] = useState(defaultQuery);
   const [results, setResults] = useState<Place[]>([]);
   const [loading, setLoading] = useState(false);
@@ -159,8 +161,9 @@ export function PlacePickerModal({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: 'white' },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  container: { flex: 1, backgroundColor: c.bg },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -168,49 +171,50 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: BORDER,
+    borderBottomColor: c.border,
   },
   headerSpacer: { width: 30 },
-  title: { fontSize: 17, fontWeight: '700', color: TEXT },
-  cancel: { fontSize: 15, color: MUTED },
+  title: { fontSize: 17, fontWeight: '700', color: c.text },
+  cancel: { fontSize: 15, color: c.muted },
   body: { flex: 1, paddingHorizontal: 20, paddingTop: 12 },
-  help: { fontSize: 12, color: MUTED, marginBottom: 10 },
+  help: { fontSize: 12, color: c.muted, marginBottom: 10 },
   currentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
   },
-  current: { flex: 1, fontSize: 13, fontWeight: '600', color: TEXT, paddingRight: 8 },
-  clear: { fontSize: 13, fontWeight: '700', color: '#dc2626' },
+  current: { flex: 1, fontSize: 13, fontWeight: '600', color: c.text, paddingRight: 8 },
+  clear: { fontSize: 13, fontWeight: '700', color: c.danger },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   input: {
     flex: 1,
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: c.border,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: TEXT,
+    color: c.text,
   },
   searchButton: {
     paddingHorizontal: 16,
     paddingVertical: 11,
     borderRadius: 10,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
   },
   searchButtonText: { color: 'white', fontWeight: '700', fontSize: 14 },
   disabled: { opacity: 0.4 },
   loading: { marginVertical: 8 },
-  error: { color: '#dc2626', fontSize: 13, marginBottom: 6 },
+  error: { color: c.danger, fontSize: 13, marginBottom: 6 },
   list: { paddingBottom: 40 },
   row: {
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: BORDER,
+    borderBottomColor: c.border,
   },
-  name: { fontSize: 15, fontWeight: '600', color: TEXT },
-  address: { fontSize: 12, color: MUTED, marginTop: 2 },
-  empty: { fontSize: 14, color: MUTED, paddingTop: 16 },
+  name: { fontSize: 15, fontWeight: '600', color: c.text },
+  address: { fontSize: 12, color: c.muted, marginTop: 2 },
+  empty: { fontSize: 14, color: c.muted, paddingTop: 16 },
 });
+

@@ -1,0 +1,20 @@
+/** 다크 모드에서 구글 지도에 입히는 스타일(어두운 배경, 밝은 글자). */
+export const DARK_MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#1d2230' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#1d2230' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#9aa3b5' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#c4cbda' }] },
+  { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#9aa3b5' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1c3a2e' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#6aa88a' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#2c3446' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#1d2230' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#9aa3b5' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3b4660' }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#c4cbda' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#262d3d' }] },
+  { featureType: 'transit.station', elementType: 'labels.text.fill', stylers: [{ color: '#9aa3b5' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0e1624' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#5a6a85' }] },
+  { featureType: 'water', elementType: 'labels.text.stroke', stylers: [{ color: '#0e1624' }] },
+];

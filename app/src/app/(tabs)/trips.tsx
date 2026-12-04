@@ -1,5 +1,5 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,10 +12,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCENT, BORDER, MUTED, SURFACE, TEXT } from '@/constants/palette';
 import { useOpenTrip } from '@/hooks/trip-context';
+import { usePushOnce } from '@/hooks/use-push-once';
 import { deleteTrip, listTrips, type TripSummary } from '@/lib/api';
 import { nightsLabel } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : '알 수 없는 오류';
@@ -27,8 +28,10 @@ function updatedLabel(updatedAt: string): string {
 }
 
 export default function TripsScreen() {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
-  const router = useRouter();
+  const push = usePushOnce();
   const openTrip = useOpenTrip();
 
   const [trips, setTrips] = useState<TripSummary[]>([]);
@@ -96,7 +99,7 @@ export default function TripsScreen() {
                 {error ?? '아직 저장한 여행이 없어요.'}
               </Text>
               {error === null && (
-                <Pressable style={styles.emptyButton} onPress={() => router.push('/new-trip')}>
+                <Pressable style={styles.emptyButton} onPress={() => push('/new-trip')}>
                   <Text style={styles.emptyButtonText}>새 여행 만들기</Text>
                 </Pressable>
               )}
@@ -124,9 +127,10 @@ export default function TripsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: 'white', paddingHorizontal: 20 },
-  title: { fontSize: 28, fontWeight: '800', color: TEXT, marginBottom: 12 },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 20 },
+  title: { fontSize: 28, fontWeight: '800', color: c.text, marginBottom: 12 },
   center: { marginTop: 40 },
   list: { paddingBottom: 40, gap: 10, flexGrow: 1 },
   card: {
@@ -134,23 +138,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: 14,
-    backgroundColor: SURFACE,
+    backgroundColor: c.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: BORDER,
+    borderColor: c.border,
   },
   cardText: { flex: 1, paddingRight: 8 },
-  cardTitle: { fontSize: 17, fontWeight: '700', color: TEXT },
-  cardMeta: { fontSize: 14, color: TEXT, marginTop: 4 },
-  cardDate: { fontSize: 12, color: MUTED, marginTop: 2 },
-  delete: { fontSize: 13, fontWeight: '600', color: '#dc2626' },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: c.text },
+  cardMeta: { fontSize: 14, color: c.text, marginTop: 4 },
+  cardDate: { fontSize: 12, color: c.muted, marginTop: 2 },
+  delete: { fontSize: 13, fontWeight: '600', color: c.danger },
   empty: { alignItems: 'center', paddingTop: 60 },
-  emptyText: { fontSize: 14, color: MUTED, textAlign: 'center' },
+  emptyText: { fontSize: 14, color: c.muted, textAlign: 'center' },
   emptyButton: {
     marginTop: 16,
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
   },
   emptyButtonText: { color: 'white', fontSize: 15, fontWeight: '700' },
 });

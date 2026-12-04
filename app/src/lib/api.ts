@@ -59,6 +59,8 @@ export type TripDetail = {
   departureTime: string | null;
   /** 공항. 정하지 않았으면 null. 조회에 실패하면 name 등이 null. */
   airportPlace?: TripPlace | null;
+  /** 마지막 날 출발 공항. 없으면 도착 공항과 같다. */
+  departureAirportPlace?: TripPlace | null;
   days: {
     dayNumber: number;
     /** 그날 밤 숙소. 정하지 않았으면 null. */
@@ -93,6 +95,19 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
+/** 서버가 오래 답하지 않을 때 기다리는 시간(ms) */
+const REQUEST_TIMEOUT_MS = 30000;
+
+/** 서버가 설명을 보내 주지 않았을 때 상태 코드별로 보여 줄 문구 */
+function defaultErrorMessage(status: number): string {
+  if (status === 401) return '로그인이 필요해요. 다시 로그인해 주세요.';
+  if (status === 403) return '이 작업을 할 권한이 없어요.';
+  if (status === 404) return '요청한 정보를 찾을 수 없어요.';
+  if (status === 429) return '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.';
+  if (status >= 500) return '서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
+  return `요청을 처리하지 못했어요 (${status})`;
+}
+
 async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
@@ -103,11 +118,25 @@ async function request<T>(
   const sentToken = authToken;
   if (sentToken !== null) headers.Authorization = `Bearer ${sentToken}`;
 
-  const res = await fetch(`${API_URL}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  // 서버에 닿지 못하거나 응답이 너무 늦으면, 알아보기 어려운 영어 오류 대신 안내 문구를 보여 준다.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') {
+      throw new Error('서버 응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.');
+    }
+    throw new Error('서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (res.status === 204) {
     return undefined as T;
@@ -125,7 +154,7 @@ async function request<T>(
     if (res.status === 401 && sentToken !== null && sentToken === authToken) {
       onUnauthorized?.();
     }
-    throw new ApiError(res.status, data?.message ?? `서버 오류 (${res.status})`);
+    throw new ApiError(res.status, data?.message ?? defaultErrorMessage(res.status));
   }
   return data as T;
 }
@@ -164,6 +193,11 @@ export function loginWithKakao(accessToken: string): Promise<AuthResult> {
 /** 저장해 둔 토큰이 아직 유효한지 확인하고 내 정보를 가져온다. */
 export function fetchMe(): Promise<AuthUser> {
   return request<AuthUser>('GET', '/api/auth/me');
+}
+
+/** 내 계정과 저장한 여행을 모두 삭제한다(되돌릴 수 없다). 성공하면 서버가 204 로 응답한다. */
+export function deleteAccount(): Promise<void> {
+  return request<void>('DELETE', '/api/auth/me');
 }
 
 // ===== 장소 검색 =====
@@ -240,12 +274,25 @@ export async function fetchDayLegs(day: Place[]): Promise<DayLegs> {
  * 장소들을 가까운 것끼리 dayCount 개의 일차로 나눈다(서버의 균형 K-means).
  * @returns 일차 순서대로 placeId 목록. 일차 안의 순서는 아직 정해지지 않은 상태.
  */
-export async function splitPlaces(places: Place[], dayCount: number): Promise<string[][]> {
+/** 일차 순서를 정할 때 기준이 되는 위치(위도·경도) */
+export type SplitAnchor = { latitude: number; longitude: number };
+
+/**
+ * 장소들을 dayCount 개의 일차로 나눈다.
+ * start: 여행의 시작 위치(도착 공항 등), end: 여행이 끝나는 위치(출발 공항 등). 있으면 첫날은 시작 쪽, 마지막 날은 끝 쪽에 가까운 묶음이 된다.
+ */
+export async function splitPlaces(
+  places: Place[],
+  dayCount: number,
+  anchors: { start?: SplitAnchor | null; end?: SplitAnchor | null } = {},
+): Promise<string[][]> {
   const data = await request<{ days: { dayNumber: number; placeIds: string[] }[] }>(
     'POST',
     '/api/cluster',
     {
       dayCount,
+      lodging: anchors.start ?? null,
+      endPoint: anchors.end ?? null,
       places: places.map((p) => ({
         placeId: p.placeId,
         latitude: p.latitude,
@@ -342,8 +389,10 @@ export type TripInfo = {
   startDate: string | null;
   arrivalTime: string | null;
   departureTime: string | null;
-  /** 공항의 placeId. 정하지 않았으면 null. */
+  /** 도착 공항의 placeId. 정하지 않았으면 null. */
   airportPlaceId: string | null;
+  /** 출발 공항의 placeId. null 이면 도착 공항과 같다. */
+  departureAirportPlaceId: string | null;
 };
 
 /** 저장할 장소 하나. 체류 시간을 정하지 않았으면 null. */
@@ -352,8 +401,11 @@ export type SaveStop = { placeId: string; dwellMinutes: number | null };
 /** 저장할 하루. lodgingPlaceId 는 그날 밤 숙소(정하지 않았으면 null). */
 export type SaveDay = { stops: SaveStop[]; lodgingPlaceId: string | null };
 
-/** days[0] = 1일차. 일차 번호는 순서대로 1부터 매긴다. */
-function toSaveBody(title: string, days: SaveDay[], info: TripInfo) {
+/**
+ * days[0] = 1일차. 일차 번호는 순서대로 1부터 매긴다.
+ * pool 은 아직 일차에 배정하지 않은 장소로, 일차 번호 0 인 하루로 함께 저장한다(비어 있으면 보내지 않는다).
+ */
+function toSaveBody(title: string, days: SaveDay[], info: TripInfo, pool: SaveStop[]) {
   return {
     title,
     destination: info.destination,
@@ -361,11 +413,23 @@ function toSaveBody(title: string, days: SaveDay[], info: TripInfo) {
     arrivalTime: info.arrivalTime,
     departureTime: info.departureTime,
     airportPlaceId: info.airportPlaceId,
-    days: days.map((day, index) => ({
-      dayNumber: index + 1,
-      lodgingPlaceId: day.lodgingPlaceId,
-      stops: day.stops.map((s) => ({ placeId: s.placeId, dwellMinutes: s.dwellMinutes })),
-    })),
+    departureAirportPlaceId: info.departureAirportPlaceId,
+    days: [
+      ...(pool.length > 0
+        ? [
+            {
+              dayNumber: 0,
+              lodgingPlaceId: null,
+              stops: pool.map((s) => ({ placeId: s.placeId, dwellMinutes: s.dwellMinutes })),
+            },
+          ]
+        : []),
+      ...days.map((day, index) => ({
+        dayNumber: index + 1,
+        lodgingPlaceId: day.lodgingPlaceId,
+        stops: day.stops.map((s) => ({ placeId: s.placeId, dwellMinutes: s.dwellMinutes })),
+      })),
+    ],
   };
 }
 
@@ -381,8 +445,9 @@ export function createTrip(
   title: string,
   days: SaveDay[],
   info: TripInfo,
+  pool: SaveStop[] = [],
 ): Promise<TripSummary> {
-  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days, info));
+  return request<TripSummary>('POST', '/api/trips', toSaveBody(title, days, info, pool));
 }
 
 export function updateTrip(
@@ -390,8 +455,9 @@ export function updateTrip(
   title: string,
   days: SaveDay[],
   info: TripInfo,
+  pool: SaveStop[] = [],
 ): Promise<TripSummary> {
-  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days, info));
+  return request<TripSummary>('PUT', `/api/trips/${id}`, toSaveBody(title, days, info, pool));
 }
 
 export function deleteTrip(id: number): Promise<void> {

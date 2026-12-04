@@ -1,16 +1,40 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import React from 'react';
+import { useColors } from '@/hooks/theme';
 
-import { ACCENT } from '@/constants/palette';
+/** iOS 는 SF Symbols, 안드로이드는 SF Symbols 가 없어서 같은 뜻의 Ionicons 로 보여 준다. */
+function TabIcon({
+  sf,
+  ion,
+  color,
+  size,
+}: {
+  sf: 'house.fill' | 'suitcase.fill' | 'person.fill';
+  ion: 'home' | 'briefcase' | 'person';
+  color: string;
+  size: number;
+}) {
+  return (
+    <SymbolView
+      name={sf}
+      tintColor={color}
+      size={size}
+      fallback={<Ionicons name={ion} size={size} color={color} />}
+    />
+  );
+}
 
 export default function TabsLayout() {
+  const c = useColors();
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: ACCENT,
-        tabBarInactiveTintColor: '#9ca3af',
+        tabBarActiveTintColor: c.accent,
+        tabBarInactiveTintColor: c.faint,
+        tabBarStyle: { backgroundColor: c.bg, borderTopColor: c.border },
       }}
     >
       <Tabs.Screen
@@ -18,7 +42,7 @@ export default function TabsLayout() {
         options={{
           title: '홈',
           tabBarIcon: ({ color, size }) => (
-            <SymbolView name="house.fill" tintColor={color} size={size} />
+            <TabIcon sf="house.fill" ion="home" color={color} size={size} />
           ),
         }}
       />
@@ -27,7 +51,7 @@ export default function TabsLayout() {
         options={{
           title: '내 여행',
           tabBarIcon: ({ color, size }) => (
-            <SymbolView name="suitcase.fill" tintColor={color} size={size} />
+            <TabIcon sf="suitcase.fill" ion="briefcase" color={color} size={size} />
           ),
         }}
       />
@@ -36,7 +60,7 @@ export default function TabsLayout() {
         options={{
           title: '마이',
           tabBarIcon: ({ color, size }) => (
-            <SymbolView name="person.fill" tintColor={color} size={size} />
+            <TabIcon sf="person.fill" ion="person" color={color} size={size} />
           ),
         }}
       />

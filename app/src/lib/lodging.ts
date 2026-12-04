@@ -51,12 +51,13 @@ export type DayAnchor = { startPlaceId: string | null; endPlaceId: string | null
  * 일차마다 출발지와 도착지를 정한다.
  * - 1일차 출발지: 공항(공항을 정했고 도착 시각이 있을 때). 아니면 없음.
  * - 2일차부터 출발지: 전날 밤 숙소(정했을 때).
- * - 마지막 날 도착지: 공항(공항을 정했고 출발 시각이 있을 때). 아니면 없음.
+ * - 마지막 날 도착지: 출발 공항(공항을 정했고 출발 시각이 있을 때). 출발 공항을 따로 정하지 않았다면 도착 공항과 같다. 아니면 없음.
  */
 export function dayAnchors(
   dayCount: number,
   lodgingPlaceIds: (string | null)[],
   airportPlaceId: string | null,
+  departureAirportPlaceId: string | null,
   arrivalTime: string | null,
   departureTime: string | null,
 ): DayAnchor[] {
@@ -68,8 +69,9 @@ export function dayAnchors(
           : null
         : (lodgingPlaceIds[i - 1] ?? null),
     endPlaceId:
-      i === dayCount - 1 && airportPlaceId !== null && departureTime !== null
-        ? airportPlaceId
+      i === dayCount - 1 && departureAirportPlaceId !== null && departureTime !== null
+        ? departureAirportPlaceId
         : null,
   }));
 }
+

@@ -5,8 +5,18 @@ export type Days = Place[][];
 
 export const MAX_DAYS = 30;
 
+/** 일차가 아니라 "아직 일차에 배정하지 않은 장소 보관함"을 보고 있다는 표시(activeDay 값). */
+export const POOL_DAY = -1;
+
 // 아래 함수들은 모두 새 배열을 돌려주고, 바뀌지 않은 일차는 같은 배열(참조)을 그대로 둔다.
 // 바뀐 게 없으면 입력을 그대로 돌려준다. (화면이 불필요하게 다시 계산되지 않도록)
+
+/** 일차 구성(장소 순서까지)을 한 문자열로. 자동 배분 되돌리기가 "배분 직후 그대로인지" 비교하는 데 쓴다. */
+export function layoutKey(days: Days, pool: Place[]): string {
+  return `${days.map((day) => day.map((p) => p.placeId).join(',')).join('/')}#${pool
+    .map((p) => p.placeId)
+    .join(',')}`;
+}
 
 export function totalPlaceCount(days: Days): number {
   return days.reduce((sum, day) => sum + day.length, 0);

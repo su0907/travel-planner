@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -25,9 +25,12 @@ import { usePlaceSearch } from '@/hooks/use-place-search';
 import { DEFAULT_DWELL_MINUTES, useScheduleCheck } from '@/hooks/use-schedule-check';
 import { useTripStorage } from '@/hooks/use-trip-storage';
 import { fetchPlaceDetails, type Place } from '@/lib/api';
+import { POOL_DAY } from '@/lib/days';
 import { regionFor } from '@/lib/cities';
 import { dayColor } from '@/lib/overview';
 import { decodePolyline, LEG_COLORS, type LatLng } from '@/lib/route';
+import { DARK_MAP_STYLE } from '@/constants/map-style';
+import { useColors, useThemeMode, type Colors } from '@/hooks/theme';
 
 // 하단 패널의 단계별 높이(안전 영역 제외).
 // 접힘: 손잡이와 요약 줄만 / 중간: 평소 / 펼침: 화면의 일부(아래 계산 참고)
@@ -81,8 +84,8 @@ const LODGING_COLOR = '#7c3aed';
 
 /** 좌표들이 너무 좁은 범위에 모여 있으면, 최소 범위를 보장하도록 가상의 점을 더한다. */
 function withMinSpan(coords: LatLng[]): LatLng[] {
-  const lats = coords.map((c) => c.latitude);
-  const lngs = coords.map((c) => c.longitude);
+  const lats = coords.map((p) => p.latitude);
+  const lngs = coords.map((p) => p.longitude);
   const minLat = Math.min(...lats);
   const maxLat = Math.max(...lats);
   const minLng = Math.min(...lngs);
@@ -107,6 +110,8 @@ function withMinSpan(coords: LatLng[]): LatLng[] {
 }
 
 export default function HomeScreen() {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { height: windowHeight } = useWindowDimensions();
@@ -127,6 +132,7 @@ export default function HomeScreen() {
   /** 지도를 보려는 동작이면 내려서 지도를 넓게 보여 준다. */
   const collapsePanel = () => setSnap('collapsed');
 
+  const { mode } = useThemeMode();
   const mapRef = useRef<MapView>(null);
   const [mapReady, setMapReady] = useState(false);
 
@@ -134,6 +140,25 @@ export default function HomeScreen() {
   const { days, places, routeData, overview, overviewData } = itinerary;
   const searchState = usePlaceSearch();
   const storage = useTripStorage(itinerary);
+
+  // 저장하지 않은 변경이 있는 채로 나가려 하면(뒤로 가기 버튼, 스와이프) 한 번 물어본다.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const navigation = useNavigation<any>();
+  useEffect(() => {
+    if (!itinerary.dirty) return;
+    return navigation.addListener('beforeRemove', (event: any) => {
+      event.preventDefault();
+      Alert.alert('저장하지 않은 변경이 있어요', '지금 나가면 고친 내용이 사라져요.', [
+        { text: '계속 편집', style: 'cancel' },
+        { text: '저장하기', onPress: storage.promptSave },
+        {
+          text: '저장 안 하고 나가기',
+          style: 'destructive',
+          onPress: () => navigation.dispatch(event.data.action),
+        },
+      ]);
+    });
+  }, [navigation, itinerary.dirty, storage.promptSave]);
   const dayActions = useDayActions(itinerary);
   const hours = useScheduleCheck(days, itinerary.startDate, itinerary.dayStartTime);
 
@@ -171,12 +196,18 @@ export default function HomeScreen() {
         arrivalBufferMinutes: settings.arrivalBufferMinutes,
         departureBufferMinutes: settings.departureBufferMinutes,
         airport: settings.airport,
+        departureAirport: settings.departureAirport,
       });
     }
   };
 
   // 여행 기간을 정해 두었으면 일차 수는 기간이 정한다. 일수를 다시 묻지 않고 확인만 받는다.
   const handleSplit = () => {
+    // 일차에 나눠 둔 장소가 없고 미배정에만 있다면 덮어쓸 것이 없으니 바로 나눈다(되돌리기는 있다).
+    if (itinerary.startDate !== null && days.every((day) => day.length === 0)) {
+      void itinerary.splitIntoDays(itinerary.dayCount);
+      return;
+    }
     if (itinerary.startDate === null) {
       dayActions.promptSplit();
       return;
@@ -202,7 +233,11 @@ export default function HomeScreen() {
   // 이 일차 밤의 숙소. 마지막 날과 전체 보기에서는 쓰지 않는다(마지막 날은 공항으로 간다).
   const [lodgingPickerOpen, setLodgingPickerOpen] = useState(false);
   const lodging = itinerary.lodgings[itinerary.activeDay] ?? null;
-  const showLodging = !overview && itinerary.dayCount > 1 && itinerary.activeDay < itinerary.dayCount - 1;
+  const showLodging =
+    !overview &&
+    !itinerary.inPool &&
+    itinerary.dayCount > 1 &&
+    itinerary.activeDay < itinerary.dayCount - 1;
 
   const handleCloseSettings = () => {
     checkAfterSettings.current = false;
@@ -218,7 +253,8 @@ export default function HomeScreen() {
   const mapTapGuard = useRef(0);
 
   /** 담는 곳 안내 글자. 일차가 하나뿐이면 일차 번호를 말하지 않는다. */
-  const targetLabel = itinerary.dayCount > 1 ? `${itinerary.activeDay + 1}일차` : '일정';
+  // 일차가 여러 개면 새 장소는 일차를 정하지 않고 "전체"(미배정)에 쌓인다. 자동 배분이나 ⇄ 로 일차에 나눈다.
+  const targetLabel = itinerary.dayCount > 1 ? '전체' : '일정';
 
   /** 장소를 골라 정보 카드를 띄운다. 주소를 모르면(fetchAddress) 서버에서 가져와 채운다. */
   const selectPlace = (place: Place, fetchAddress: boolean) => {
@@ -353,7 +389,7 @@ export default function HomeScreen() {
   // 지도에 표시할 장소: 전체 보기면 모든 일차(일차별 색), 아니면 지금 일차
   const markers = useMemo<MapMarker[]>(() => {
     if (overview) {
-      return days.flatMap((day, dayIndex) =>
+      const dayMarkers = days.flatMap((day, dayIndex) =>
         day.map((place, i) => ({
           key: `day-${dayIndex}-${place.placeId}`,
           place,
@@ -361,6 +397,13 @@ export default function HomeScreen() {
           color: dayColor(dayIndex),
         })),
       );
+      const poolMarkers = itinerary.pool.map((place) => ({
+        key: `pool-${place.placeId}`,
+        place,
+        title: `미배정 · ${place.name}`,
+        color: 'gray',
+      }));
+      return [...dayMarkers, ...poolMarkers];
     }
     const stops: Place[] = routeData ? routeData.stops : places;
     return stops.map((place, i) => ({
@@ -368,7 +411,7 @@ export default function HomeScreen() {
       place,
       title: `${i + 1}. ${place.name}`,
     }));
-  }, [overview, days, routeData, places]);
+  }, [overview, days, itinerary.pool, routeData, places]);
 
   // 공항과 숙소 핀. 같은 곳은 한 번만 그린다.
   const anchorMarkers = useMemo<MapMarker[]>(() => {
@@ -379,10 +422,11 @@ export default function HomeScreen() {
       seen.add(place.placeId);
       out.push({ key: `anchor-${place.placeId}`, place, title: `${label} · ${place.name}`, color });
     };
-    add(itinerary.airport, '공항', AIRPORT_COLOR);
+    add(itinerary.airport, itinerary.departureAirport ? '도착 공항' : '공항', AIRPORT_COLOR);
+    add(itinerary.departureAirport, '출발 공항', AIRPORT_COLOR);
     itinerary.lodgings.forEach((p) => add(p, '숙소', LODGING_COLOR));
     return out;
-  }, [itinerary.airport, itinerary.lodgings]);
+  }, [itinerary.airport, itinerary.departureAirport, itinerary.lodgings]);
 
   useEffect(() => {
     if (!mapReady) return;
@@ -410,6 +454,8 @@ export default function HomeScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
+        userInterfaceStyle={mode}
+        customMapStyle={mode === 'dark' ? DARK_MAP_STYLE : undefined}
         mapPadding={{ top: 0, right: 0, bottom: Math.min(heights[snap], heights.mid), left: 0 }}
         onMapReady={() => setMapReady(true)}
         onPress={handleMapPress}
@@ -492,6 +538,15 @@ export default function HomeScreen() {
         activeDay={itinerary.activeDay}
         totalPlaces={itinerary.totalPlaces}
         onSelectDay={itinerary.selectDay}
+        poolCount={itinerary.poolCount}
+        inPool={itinerary.inPool}
+        onSelectPool={() => {
+          itinerary.selectDay(POOL_DAY);
+          revealPanel();
+        }}
+        canUndoSplit={itinerary.canUndoSplit}
+        onUndoSplit={itinerary.undoSplit}
+        splitNotes={itinerary.splitNotes}
         onSelectOverview={() => {
           itinerary.showOverview();
           revealPanel();
@@ -502,8 +557,15 @@ export default function HomeScreen() {
         onMoveToDay={dayActions.promptMoveToDay}
         onOptimize={() => {
           revealPanel();
-          itinerary.optimizeOrder();
+          void itinerary.previewOrder();
         }}
+        preview={itinerary.preview}
+        onApplyPreview={itinerary.applyPreview}
+        onCancelPreview={itinerary.cancelPreview}
+        canUndo={itinerary.canUndo}
+        onUndo={itinerary.undoOrder}
+        pins={itinerary.pins}
+        onPin={dayActions.promptPin}
         onSave={storage.promptSave}
         onClear={dayActions.confirmClear}
         onMove={itinerary.movePlace}
@@ -512,7 +574,6 @@ export default function HomeScreen() {
         showLodging={showLodging}
         lodgingName={lodging?.name ?? null}
         onEditLodging={() => setLodgingPickerOpen(true)}
-        onOpenSearch={() => setSearchOpen(true)}
       />
 
       {selected && snap !== 'expanded' && (
@@ -542,11 +603,16 @@ export default function HomeScreen() {
         onAdd={itinerary.addPlace}
         onShowOnMap={handleShowOnMap}
         targetLabel={targetLabel}
+        destination={itinerary.destination}
+        recent={searchState.recent}
+        onSearchFor={searchState.searchFor}
+        onRemoveRecent={searchState.removeRecent}
+        onClearRecent={searchState.clearRecent}
       />
 
       <PlacePickerModal
         visible={lodgingPickerOpen}
-        title={`${itinerary.activeDay + 1}일차 밤 숙소`}
+        title={`${Math.max(itinerary.activeDay, 0) + 1}일차 밤 숙소`}
         help="같은 숙소에 계속 묵는다면 한 번만 고르면 뒤 일차에도 적용돼요. 다음 날 아침에는 이 숙소에서 첫 장소까지 이동 시간이 반영돼요."
         defaultQuery={`${itinerary.destination ?? ''} 호텔`.trim()}
         currentName={lodging?.name ?? null}
@@ -583,6 +649,7 @@ export default function HomeScreen() {
         arrivalBufferMinutes={itinerary.arrivalBufferMinutes}
         departureBufferMinutes={itinerary.departureBufferMinutes}
         airport={itinerary.airport}
+        departureAirport={itinerary.departureAirport}
         destination={itinerary.destination}
         askedForCheck={checkAfterSettings.current}
         onClose={handleCloseSettings}
@@ -592,7 +659,8 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   container: { flex: 1 },
   map: { flex: 1 },
   topBar: {
@@ -608,20 +676,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'white',
+    backgroundColor: c.bg,
     justifyContent: 'center',
     shadowColor: '#000',
     shadowOpacity: 0.15,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
+    elevation: 3,
   },
-  backText: { fontSize: 15, fontWeight: '700', color: '#111827' },
+  backText: { fontSize: 15, fontWeight: '700', color: c.text },
   topTitle: {
     flex: 1,
     fontSize: 17,
     fontWeight: '800',
-    color: '#111827',
+    color: c.text,
     textShadowColor: 'rgba(255,255,255,0.9)',
     textShadowRadius: 4,
   },
 });
+

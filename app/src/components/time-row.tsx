@@ -1,8 +1,8 @@
-import DateTimePicker from '@react-native-community/datetimepicker';
-import React from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import React, { useMemo } from 'react';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { ACCENT, MUTED, TEXT } from '@/constants/palette';
+import { useColors, useThemeMode, type Colors } from '@/hooks/theme';
 import { parseTimeString, toTimeString } from '@/lib/schedule';
 
 type Props = {
@@ -18,10 +18,24 @@ type Props = {
 
 /** 시각 한 줄. 라벨과 설명, 시각 선택기, (선택 사항이면) 스위치. */
 export function TimeRow({ label, help, value, fallback, optional, onChange }: Props) {
+  const c = useColors();
+  const { mode } = useThemeMode();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const enabled = value !== null;
 
   const handle = (_event: unknown, date: Date) => {
     onChange(toTimeString(date));
+  };
+
+  // 안드로이드의 시각 선택기는 화면에 놓는 부품이 아니라, 눌렀을 때 뜨는 시스템 창이다.
+  const openAndroidPicker = () => {
+    if (value === null) return;
+    DateTimePickerAndroid.open({
+      value: parseTimeString(value),
+      mode: 'time',
+      is24Hour: true,
+      onValueChange: handle,
+    });
   };
 
   return (
@@ -30,33 +44,48 @@ export function TimeRow({ label, help, value, fallback, optional, onChange }: Pr
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.help}>{help}</Text>
       </View>
-      {enabled && (
+      {enabled && Platform.OS === 'ios' && (
         <DateTimePicker
           value={parseTimeString(value)}
           mode="time"
           display="compact"
           locale="ko-KR"
           minuteInterval={5}
-          themeVariant="light"
-          accentColor={ACCENT}
-          textColor={TEXT}
+          themeVariant={mode}
+          accentColor={c.accent}
+          textColor={c.text}
           onValueChange={handle}
         />
+      )}
+      {enabled && Platform.OS !== 'ios' && (
+        <Pressable style={styles.timeButton} onPress={openAndroidPicker} accessibilityRole="button">
+          <Text style={styles.timeText}>{value}</Text>
+        </Pressable>
       )}
       {optional && (
         <Switch
           value={enabled}
           onValueChange={(on) => onChange(on ? fallback : null)}
-          trackColor={{ true: ACCENT }}
+          trackColor={{ true: c.accent }}
         />
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  text: { flex: 1 },
-  label: { fontSize: 15, fontWeight: '700', color: TEXT },
-  help: { fontSize: 12, color: MUTED, marginTop: 2, marginBottom: 8 },
-});
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    row: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+    text: { flex: 1 },
+    label: { fontSize: 15, fontWeight: '700', color: c.text },
+    help: { fontSize: 12, color: c.muted, marginTop: 2, marginBottom: 8 },
+    timeButton: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: c.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    timeText: { fontSize: 16, fontWeight: '700', color: c.text },
+  });

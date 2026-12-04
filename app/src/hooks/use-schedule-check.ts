@@ -20,8 +20,10 @@ export type ScheduleSettings = {
   departureTime: string | null;
   arrivalBufferMinutes: number;
   departureBufferMinutes: number;
-  /** 공항의 placeId. 정하지 않았으면 null. */
+  /** 도착 공항의 placeId. 정하지 않았으면 null. */
   airportPlaceId: string | null;
+  /** 출발 공항의 placeId. 도착 공항과 같으면 도착 공항과 같은 값이다. 정하지 않았으면 null. */
+  departureAirportPlaceId: string | null;
 };
 
 /**
@@ -36,6 +38,8 @@ export type ScheduleOverride = {
   arrivalBufferMinutes?: number;
   departureBufferMinutes?: number;
   airport?: Place | null;
+  /** 출발 공항(null 이면 도착 공항과 같다). 생략하면 지금 여행의 값을 쓴다. */
+  departureAirport?: Place | null;
 };
 
 type Checked = {
@@ -94,9 +98,11 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
     arrivalBufferMinutes,
     departureBufferMinutes,
     airport,
+    departureAirport,
     lodgings,
   } = useTrip();
   const airportPlaceId = airport?.placeId ?? null;
+  const departureAirportPlaceId = (departureAirport ?? airport)?.placeId ?? null;
   // 숙소가 바뀌면 키가 달라지도록 placeId 문자열로 바꿔 둔다(목록 참조는 렌더마다 같을 필요가 없다).
   const lodgingKey = lodgings.map((p) => p?.placeId ?? '').join(',');
   const requestId = useRef(0);
@@ -120,6 +126,10 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
             departureBufferMinutes: override.departureBufferMinutes ?? departureBufferMinutes,
             airportPlaceId:
               override.airport === undefined ? airportPlaceId : (override.airport?.placeId ?? null),
+            departureAirportPlaceId:
+              override.airport === undefined && override.departureAirport === undefined
+                ? departureAirportPlaceId
+                : ((override.departureAirport ?? override.airport)?.placeId ?? null),
           }
         : startDate !== null
           ? {
@@ -130,6 +140,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
               arrivalBufferMinutes,
               departureBufferMinutes,
               airportPlaceId,
+              departureAirportPlaceId,
             }
           : null;
       if (settings === null || totalPlaces === 0) return;
@@ -139,6 +150,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
         days.length,
         lodgingIdsOf(lodgingKey),
         settings.airportPlaceId,
+        settings.departureAirportPlaceId,
         settings.arrivalTime,
         settings.departureTime,
       );
@@ -182,6 +194,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
       arrivalBufferMinutes,
       departureBufferMinutes,
       airportPlaceId,
+      departureAirportPlaceId,
       lodgingKey,
       totalPlaces,
     ],
@@ -199,6 +212,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
             arrivalBufferMinutes,
             departureBufferMinutes,
             airportPlaceId,
+            departureAirportPlaceId,
           }
         : (checked?.settings ?? null);
     if (nowSettings === null) return null;
@@ -206,6 +220,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
       days.length,
       lodgingIdsOf(lodgingKey),
       nowSettings.airportPlaceId,
+      nowSettings.departureAirportPlaceId,
       nowSettings.arrivalTime,
       nowSettings.departureTime,
     );
@@ -220,6 +235,7 @@ export function useScheduleCheck(days: Days, startDate: string | null, dayStartT
     arrivalBufferMinutes,
     departureBufferMinutes,
     airportPlaceId,
+    departureAirportPlaceId,
     lodgingKey,
   ]);
 

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useColors, type Colors } from '@/hooks/theme';
 
 type Props = {
   top: number;
@@ -8,6 +9,8 @@ type Props = {
 
 /** 지도 위에 떠 있는 검색 입구. 누르면 검색 화면이 열린다(입력은 그 화면에서 한다). */
 export function SearchBar({ top, onPress }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   return (
     <View style={[styles.area, { top }]} pointerEvents="box-none">
       <Pressable
@@ -27,13 +30,14 @@ export function SearchBar({ top, onPress }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   area: { position: 'absolute', left: 12, right: 12 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'white',
+    backgroundColor: c.bg,
     borderRadius: 12,
     padding: 8,
     shadowColor: '#000',
@@ -48,15 +52,16 @@ const styles = StyleSheet.create({
     lineHeight: 40,
     paddingHorizontal: 10,
     fontSize: 15,
-    color: '#9ca3af',
+    color: c.faint,
   },
   searchButton: {
     height: 40,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: '#1d4ed8',
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   searchButtonText: { color: 'white', fontSize: 14, fontWeight: '600' },
 });
+

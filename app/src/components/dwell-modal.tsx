@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useColors, type Colors } from '@/hooks/theme';
 
-import { ACCENT, BORDER, MUTED, TEXT } from '@/constants/palette';
 
 /** 체류 시간을 고를 수 있는 범위와 한 번에 바꾸는 단위(분) */
 const MIN_DWELL = 15;
@@ -43,6 +43,8 @@ export function DwellModal({
   onClose,
   onSave,
 }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState(minutes);
 
@@ -122,7 +124,8 @@ export function DwellModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end' },
   backdrop: {
     position: 'absolute',
@@ -133,14 +136,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
   sheet: {
-    backgroundColor: 'white',
+    backgroundColor: c.bg,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     paddingHorizontal: 20,
     paddingTop: 20,
   },
-  title: { fontSize: 17, fontWeight: '700', color: TEXT },
-  help: { fontSize: 12, color: MUTED, marginTop: 4, marginBottom: 16 },
+  title: { fontSize: 17, fontWeight: '700', color: c.text },
+  help: { fontSize: 12, color: c.muted, marginTop: 4, marginBottom: 16 },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -152,29 +155,30 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: c.border,
   },
-  stepText: { fontSize: 14, fontWeight: '600', color: TEXT },
-  value: { fontSize: 22, fontWeight: '800', color: TEXT },
+  stepText: { fontSize: 14, fontWeight: '600', color: c.text },
+  value: { fontSize: 22, fontWeight: '800', color: c.text },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: BORDER,
-    backgroundColor: 'white',
+    borderColor: c.border,
+    backgroundColor: c.bg,
   },
-  chipSelected: { backgroundColor: ACCENT, borderColor: ACCENT },
-  chipText: { fontSize: 13, color: TEXT },
+  chipSelected: { backgroundColor: c.accent, borderColor: c.accent },
+  chipText: { fontSize: 13, color: c.text },
   chipTextSelected: { color: 'white', fontWeight: '700' },
   resetButton: { alignSelf: 'flex-start', paddingVertical: 6, marginBottom: 12 },
-  resetText: { fontSize: 13, fontWeight: '600', color: ACCENT },
+  resetText: { fontSize: 13, fontWeight: '600', color: c.accent },
   disabled: { opacity: 0.4 },
   buttons: { flexDirection: 'row', gap: 10 },
   button: { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
-  cancelButton: { backgroundColor: '#f3f4f6' },
-  cancelText: { fontSize: 15, fontWeight: '600', color: TEXT },
-  saveButton: { backgroundColor: ACCENT },
+  cancelButton: { backgroundColor: c.surface },
+  cancelText: { fontSize: 15, fontWeight: '600', color: c.text },
+  saveButton: { backgroundColor: c.accent },
   saveText: { fontSize: 15, fontWeight: '700', color: 'white' },
 });
+

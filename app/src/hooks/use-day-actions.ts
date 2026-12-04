@@ -1,5 +1,6 @@
-import { ActionSheetIOS, Alert } from 'react-native';
+import { Alert } from 'react-native';
 
+import { askText, chooseOption } from '@/components/dialog-host';
 import type { useItinerary } from '@/hooks/use-itinerary';
 import { MAX_DAYS, suggestDayCount } from '@/lib/days';
 
@@ -16,52 +17,72 @@ export function useDayActions(itinerary: Itinerary) {
     }
 
     const maxDays = Math.min(MAX_DAYS, total);
-    Alert.prompt(
-      '일차 나누기',
-      `담은 ${total}곳을 며칠로 나눌까요? (1~${maxDays}일)\n가까운 장소끼리 묶어 일차를 새로 구성하며, 지금의 일차 구성은 바뀝니다.`,
-      [
-        { text: '취소', style: 'cancel' },
-        {
-          text: '나누기',
-          onPress: (text?: string) => {
-            const days = Number.parseInt(text ?? '', 10);
-            if (!Number.isInteger(days) || days < 1 || days > maxDays) {
-              Alert.alert('일수를 확인해 주세요', `1 ~ ${maxDays} 사이의 숫자를 입력해 주세요.`);
-              return;
-            }
-            void itinerary.splitIntoDays(days);
-          },
-        },
-      ],
-      'plain-text',
-      String(suggestDayCount(total, itinerary.dayCount)),
-      'number-pad',
-    );
+    void (async () => {
+      const text = await askText({
+        title: '일차 나누기',
+        message: `담은 ${total}곳을 며칠로 나눌까요? (1~${maxDays}일)\n가까운 장소끼리 묶어 일차를 새로 구성하며, 지금의 일차 구성은 바뀝니다.`,
+        defaultValue: String(suggestDayCount(total, itinerary.dayCount)),
+        keyboardType: 'number-pad',
+        confirmLabel: '나누기',
+      });
+      if (text === null) return;
+      const days = Number.parseInt(text, 10);
+      if (!Number.isInteger(days) || days < 1 || days > maxDays) {
+        Alert.alert('일수를 확인해 주세요', `1 ~ ${maxDays} 사이의 숫자를 입력해 주세요.`);
+        return;
+      }
+      void itinerary.splitIntoDays(days);
+    })();
   };
 
-  /** 지금 일차의 장소를 다른 일차로 옮길 곳을 고르게 한다. */
+  /** 지금 보고 있는 곳(일차 또는 미배정)의 장소를 옮길 곳을 고르게 한다. 일차에서는 미배정으로도 보낼 수 있다. */
   const promptMoveToDay = (placeId: string) => {
     const targets = itinerary.days
       .map((_, index) => index)
       .filter((index) => index !== itinerary.activeDay);
+    const canSendToPool = !itinerary.inPool && itinerary.dayCount > 1;
 
-    if (targets.length === 0) {
+    if (targets.length === 0 && !canSendToPool) {
       Alert.alert('옮길 일차가 없어요', '일차 탭의 "＋ 일차 추가"로 먼저 일차를 만들어 주세요.');
       return;
     }
 
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        title: '다른 일차로 이동',
-        options: [...targets.map((index) => `${index + 1}일차로 이동`), '취소'],
-        cancelButtonIndex: targets.length,
-      },
-      (buttonIndex: number) => {
-        if (buttonIndex < targets.length) {
-          itinerary.moveToDay(placeId, targets[buttonIndex]);
-        }
-      },
-    );
+    const labels = [
+      ...targets.map((index) => `${index + 1}일차로 이동`),
+      ...(canSendToPool ? ['미배정으로 보내기'] : []),
+    ];
+
+    void (async () => {
+      const index = await chooseOption({ title: '장소 옮기기', options: labels });
+      if (index === null) return;
+      if (index < targets.length) {
+        itinerary.moveToDay(placeId, targets[index]);
+      } else {
+        itinerary.moveToPool(placeId);
+      }
+    })();
+  };
+
+  /** 장소를 추천 순서에서 첫/마지막으로 고정하거나 해제할 곳을 고르게 한다. */
+  const promptPin = (placeId: string) => {
+    const current = itinerary.pins[placeId];
+    const options: { label: string; kind: 'first' | 'last' | null }[] = [
+      ...(current === 'first' ? [] : [{ label: '이 일차의 첫 장소로 고정', kind: 'first' as const }]),
+      ...(current === 'last' ? [] : [{ label: '이 일차의 마지막 장소로 고정', kind: 'last' as const }]),
+      ...(current ? [{ label: '고정 해제', kind: null }] : []),
+    ];
+
+    const releaseIndex = options.findIndex((o) => o.kind === null);
+    void (async () => {
+      const index = await chooseOption({
+        title: '순서 고정',
+        message: '고정한 장소는 추천 순서를 계산해도 첫 장소(또는 마지막 장소) 자리에 그대로 있어요.',
+        options: options.map((o) => o.label),
+        destructiveIndex: releaseIndex >= 0 ? releaseIndex : undefined,
+      });
+      if (index === null) return;
+      itinerary.setPin(placeId, options[index].kind);
+    })();
   };
 
   /** 일차 삭제 확인. 그 일차에 담은 장소도 함께 사라진다. */
@@ -98,5 +119,5 @@ export function useDayActions(itinerary: Itinerary) {
     );
   };
 
-  return { promptSplit, promptMoveToDay, confirmRemoveDay, confirmClear };
+  return { promptSplit, promptMoveToDay, promptPin, confirmRemoveDay, confirmClear };
 }

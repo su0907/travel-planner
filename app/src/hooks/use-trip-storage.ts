@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert } from 'react-native';
 
+import { askText } from '@/components/dialog-host';
 import { createTrip, getTrip, updateTrip, type Place, type SaveDay, type TripPlace } from '@/lib/api';
 import type { Days } from '@/lib/days';
 import { trimTime } from '@/lib/schedule';
@@ -48,19 +49,24 @@ export function useTripStorage(itinerary: Itinerary) {
       stops: day.map((p) => ({ placeId: p.placeId, dwellMinutes: p.dwellMinutes ?? null })),
       lodgingPlaceId: itinerary.lodgings[index]?.placeId ?? null,
     }));
+    const poolStops = itinerary.pool.map((p) => ({
+      placeId: p.placeId,
+      dwellMinutes: p.dwellMinutes ?? null,
+    }));
     const info = {
       destination: itinerary.destination,
       startDate: itinerary.startDate,
       arrivalTime: itinerary.arrivalTime,
       departureTime: itinerary.departureTime,
       airportPlaceId: itinerary.airport?.placeId ?? null,
+      departureAirportPlaceId: itinerary.departureAirport?.placeId ?? null,
     };
     setSaving(true);
     try {
       const saved =
         itinerary.tripId !== null
-          ? await updateTrip(itinerary.tripId, title, saveDays, info)
-          : await createTrip(title, saveDays, info);
+          ? await updateTrip(itinerary.tripId, title, saveDays, info, poolStops)
+          : await createTrip(title, saveDays, info, poolStops);
       itinerary.markSaved(saved.id, saved.title);
       Alert.alert(
         '저장했어요',
@@ -73,25 +79,26 @@ export function useTripStorage(itinerary: Itinerary) {
     }
   };
 
-  /** 제목 입력창(iOS)을 띄우고 저장한다. 이미 저장한 일정이면 덮어쓴다. */
+  /** 제목 입력창을 띄우고 저장한다. 이미 저장한 일정이면 덮어쓴다. */
   const promptSave = () => {
     if (itinerary.totalPlaces === 0) {
       Alert.alert('저장할 장소가 없어요', '먼저 장소를 담아 주세요.');
       return;
     }
 
-    Alert.prompt(
-      '일정 저장',
-      itinerary.tripId !== null
-        ? '저장해 둔 일정을 덮어씁니다. 제목을 바꿀 수도 있어요.'
-        : '일정 제목을 입력해 주세요.',
-      [
-        { text: '취소', style: 'cancel' },
-        { text: '저장', onPress: (text?: string) => void doSave(text) },
-      ],
-      'plain-text',
-      itinerary.tripTitle ?? itinerary.destination ?? DEFAULT_TITLE,
-    );
+    void (async () => {
+      const title = await askText({
+        title: '일정 저장',
+        message:
+          itinerary.tripId !== null
+            ? '저장해 둔 일정을 덮어씁니다. 제목을 바꿀 수도 있어요.'
+            : '일정 제목을 입력해 주세요.',
+        defaultValue: itinerary.tripTitle ?? itinerary.destination ?? DEFAULT_TITLE,
+        confirmLabel: '저장',
+      });
+      if (title === null) return;
+      await doSave(title);
+    })();
   };
 
   /** 저장해 둔 일정을 불러온다. 모든 일차를 그대로 복원한다. 불러왔으면 true. */
@@ -99,10 +106,12 @@ export function useTripStorage(itinerary: Itinerary) {
     try {
       const detail = await getTrip(id);
 
-      const sortedDays = [...detail.days].sort((a, b) => a.dayNumber - b.dayNumber);
-      const loaded: Days = [];
+      const allDays = [...detail.days].sort((a, b) => a.dayNumber - b.dayNumber);
+      // 일차 번호 0 은 아직 일차에 배정하지 않은 장소 보관함이다.
+      const poolDay = allDays.find((day) => day.dayNumber === 0);
+      const sortedDays = allDays.filter((day) => day.dayNumber > 0);
       let missing = 0;
-      for (const day of sortedDays) {
+      const toPlaces = (day: (typeof allDays)[number]): Place[] => {
         const places: Place[] = [];
         for (const { place, dwellMinutes } of [...day.stops].sort((a, b) => a.order - b.order)) {
           if (place.name && place.latitude !== null && place.longitude !== null) {
@@ -118,8 +127,10 @@ export function useTripStorage(itinerary: Itinerary) {
             missing += 1;
           }
         }
-        loaded.push(places);
-      }
+        return places;
+      };
+      const loaded: Days = sortedDays.map(toPlaces);
+      const pool = poolDay ? toPlaces(poolDay) : [];
 
       itinerary.loadDays(
         loaded,
@@ -131,10 +142,13 @@ export function useTripStorage(itinerary: Itinerary) {
           arrivalTime: trimTime(detail.arrivalTime),
           departureTime: trimTime(detail.departureTime),
           airportPlaceId: detail.airportPlace?.placeId ?? null,
+          departureAirportPlaceId: detail.departureAirportPlace?.placeId ?? null,
         },
         {
           airport: toPlace(detail.airportPlace),
+          departureAirport: toPlace(detail.departureAirportPlace),
           lodgings: sortedDays.map((day) => toPlace(day.lodgingPlace)),
+          pool,
         },
       );
 

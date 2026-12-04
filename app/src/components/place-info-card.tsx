@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { ACCENT, MUTED, TEXT } from '@/constants/palette';
 import type { Place } from '@/lib/api';
+import { useColors, type Colors } from '@/hooks/theme';
 
 type Props = {
   place: Place;
@@ -20,6 +20,8 @@ type Props = {
 
 /** 지도에서 누른 장소(또는 검색 결과)의 이름·주소를 보여 주고 바로 일정에 담게 하는 카드. */
 export function PlaceInfoCard({ place, loading, bottom, addLabel, addedLabel, onAdd, onClose }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const added = addedLabel !== null;
 
   return (
@@ -57,7 +59,8 @@ export function PlaceInfoCard({ place, loading, bottom, addLabel, addedLabel, on
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   card: {
     position: 'absolute',
     left: 12,
@@ -67,7 +70,7 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
     borderRadius: 14,
-    backgroundColor: 'white',
+    backgroundColor: c.bg,
     shadowColor: '#000',
     shadowOpacity: 0.2,
     shadowRadius: 8,
@@ -75,18 +78,19 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   text: { flex: 1 },
-  name: { fontSize: 16, fontWeight: '700', color: TEXT },
-  address: { fontSize: 12, color: MUTED, marginTop: 3 },
+  name: { fontSize: 16, fontWeight: '700', color: c.text },
+  address: { fontSize: 12, color: c.muted, marginTop: 3 },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
   actions: { alignItems: 'center', gap: 8 },
   addButton: {
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 8,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
   },
-  addButtonDone: { backgroundColor: '#e5e7eb' },
+  addButtonDone: { backgroundColor: c.border },
   addText: { color: 'white', fontSize: 13, fontWeight: '700' },
-  addTextDone: { color: MUTED },
-  close: { fontSize: 12, color: MUTED },
+  addTextDone: { color: c.muted },
+  close: { fontSize: 12, color: c.muted },
 });
+

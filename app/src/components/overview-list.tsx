@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
 import { dayColor, type OverviewData } from '@/lib/overview';
 import { describeStop, type StopView } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 type Props = {
   days: Days;
@@ -19,6 +20,8 @@ type Props = {
 
 /** 전체 일정 보기: 일차별 장소와 이동 거리·시간을 한 목록으로 보여 준다. */
 export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const approx = data?.mode === 'ESTIMATED' ? '약 ' : '';
   const lastFilled = days.reduce((last, day, index) => (day.length > 0 ? index : last), -1);
 
@@ -88,10 +91,11 @@ export function OverviewList({ days, data, onSelectDay, stopOf, hoursStale }: Pr
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   scroll: { flex: 1 },
   list: { paddingBottom: 8 },
-  empty: { fontSize: 14, color: '#6b7280', paddingTop: 16 },
+  empty: { fontSize: 14, color: c.muted, paddingTop: 16 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -99,9 +103,9 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   dot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
-  headerTitle: { flex: 1, fontSize: 14, fontWeight: '700', color: '#111827' },
+  headerTitle: { flex: 1, fontSize: 14, fontWeight: '700', color: c.text },
   headerTotal: { fontSize: 13, fontWeight: '700' },
-  emptyDay: { fontSize: 12, color: '#9ca3af', paddingLeft: 18, paddingBottom: 4 },
+  emptyDay: { fontSize: 12, color: c.faint, paddingLeft: 18, paddingBottom: 4 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -118,7 +122,7 @@ const styles = StyleSheet.create({
   },
   numberText: { fontSize: 12, fontWeight: '700', color: 'white' },
   rowText: { flex: 1 },
-  name: { fontSize: 14, fontWeight: '600' },
-  muted: { fontSize: 12, color: '#6b7280' },
+  name: { fontSize: 14, fontWeight: '600', color: c.text },
+  muted: { fontSize: 12, color: c.muted },
   hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
 });

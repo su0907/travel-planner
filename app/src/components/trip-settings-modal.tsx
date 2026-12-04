@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { PeriodCalendar } from '@/components/period-calendar';
 import { PlacePickerModal } from '@/components/place-picker-modal';
 import { TimeRow } from '@/components/time-row';
-import { ACCENT, BORDER, MUTED, TEXT } from '@/constants/palette';
 import type { Place } from '@/lib/api';
 import { addDaysToDate, tomorrow } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 const DEFAULT_ARRIVAL = '12:00';
 const DEFAULT_DEPARTURE = '18:00';
@@ -33,6 +33,8 @@ type BufferChipsProps = {
 
 /** 여유 시간을 고르는 작은 버튼 줄 */
 function BufferChips({ options, value, onChange }: BufferChipsProps) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   // 저장된 값이 선택지에 없으면(다른 버전에서 바뀐 경우) 그 값도 보여 준다.
   const all = options.includes(value) ? options : [...options, value].sort((a, b) => a - b);
   return (
@@ -63,8 +65,10 @@ export type TripSettings = {
   dayStartTime: string;
   arrivalBufferMinutes: number;
   departureBufferMinutes: number;
-  /** 공항. 정하지 않았으면 null */
+  /** 도착 공항. 정하지 않았으면 null */
   airport: Place | null;
+  /** 출발 공항. null 이면 도착 공항과 같다. */
+  departureAirport: Place | null;
 };
 
 type Props = {
@@ -79,6 +83,7 @@ type Props = {
   arrivalBufferMinutes: number;
   departureBufferMinutes: number;
   airport: Place | null;
+  departureAirport: Place | null;
   /** 목적지 이름(공항 검색어를 미리 채우는 데 쓴다). 없으면 null */
   destination: string | null;
   /** 영업시간 확인을 하려다 기간이 없어서 열린 경우, 완료 버튼 문구를 바꿔 안내한다. */
@@ -98,11 +103,14 @@ export function TripSettingsModal({
   arrivalBufferMinutes,
   departureBufferMinutes,
   airport,
+  departureAirport,
   destination,
   askedForCheck,
   onClose,
   onSave,
 }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const [draftStart, setDraftStart] = useState(startDate ?? tomorrow());
   const [draftEnd, setDraftEnd] = useState(
     startDate === null ? tomorrow() : addDaysToDate(startDate, dayCount - 1),
@@ -113,7 +121,9 @@ export function TripSettingsModal({
   const [draftArrivalBuffer, setDraftArrivalBuffer] = useState(arrivalBufferMinutes);
   const [draftDepartureBuffer, setDraftDepartureBuffer] = useState(departureBufferMinutes);
   const [draftAirport, setDraftAirport] = useState<Place | null>(airport);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draftDepartureAirport, setDraftDepartureAirport] = useState<Place | null>(departureAirport);
+  // 공항 선택 창을 어느 공항용으로 열었는지(null 이면 닫힘)
+  const [pickerTarget, setPickerTarget] = useState<'arrival' | 'departure' | null>(null);
 
   // 열릴 때마다 지금 설정으로 되돌린다(기간이 없으면 내일 하루로 시작한다).
   useEffect(() => {
@@ -127,7 +137,8 @@ export function TripSettingsModal({
     setDraftArrivalBuffer(arrivalBufferMinutes);
     setDraftDepartureBuffer(departureBufferMinutes);
     setDraftAirport(airport);
-    setPickerOpen(false);
+    setDraftDepartureAirport(departureAirport);
+    setPickerTarget(null);
   }, [
     visible,
     startDate,
@@ -138,7 +149,11 @@ export function TripSettingsModal({
     arrivalBufferMinutes,
     departureBufferMinutes,
     airport,
+    departureAirport,
   ]);
+
+  // 출발 공항을 따로 정하지 않았다면 도착 공항과 같은 곳이다.
+  const effectiveDeparture = draftDepartureAirport ?? draftAirport;
 
   const save = () =>
     onSave({
@@ -150,6 +165,7 @@ export function TripSettingsModal({
       arrivalBufferMinutes: draftArrivalBuffer,
       departureBufferMinutes: draftDepartureBuffer,
       airport: draftAirport,
+      departureAirport: draftDepartureAirport,
     });
 
   return (
@@ -207,6 +223,22 @@ export function TripSettingsModal({
               />
             </View>
           )}
+          {draftArrival !== null && (
+            <View style={styles.airportRow}>
+              <View style={styles.airportText}>
+                <Text style={styles.label}>도착 공항 (선택)</Text>
+                <Text style={styles.help}>
+                  {draftAirport
+                    ? `${draftAirport.name}\n공항에서 1일차 첫 장소까지 이동 시간을 계산해요.`
+                    : '지정하면 공항에서 1일차 첫 장소까지 이동 시간을 계산해요. 지정하지 않으면 위 여유 시간만으로 계산해요.'}
+                </Text>
+              </View>
+              <Pressable style={styles.airportButton} onPress={() => setPickerTarget('arrival')}>
+                <Text style={styles.airportButtonText}>{draftAirport ? '변경' : '지정'}</Text>
+              </Pressable>
+            </View>
+          )}
+
           <TimeRow
             label="공항 출발 시각 (마지막 날 · 현지 시각)"
             help="목적지 현지 시각으로 넣어 주세요. 마지막 날은 이 시각에서 아래 여유 시간을 뺀 때까지 끝나는지 확인해요."
@@ -219,7 +251,7 @@ export function TripSettingsModal({
             <View style={styles.bufferBlock}>
               <Text style={styles.bufferLabel}>출발 전 여유 시간</Text>
               <Text style={styles.help}>
-                {draftAirport
+                {effectiveDeparture
                   ? '공항에 미리 도착해 있어야 하는 시간이에요. 공항까지 이동 시간은 따로 계산해요.'
                   : '공항에 미리 도착해 있어야 하는 시간이에요.'}
               </Text>
@@ -231,18 +263,22 @@ export function TripSettingsModal({
             </View>
           )}
 
-          {(draftArrival !== null || draftDeparture !== null) && (
+          {draftDeparture !== null && (
             <View style={styles.airportRow}>
               <View style={styles.airportText}>
-                <Text style={styles.label}>공항 (선택)</Text>
+                <Text style={styles.label}>출발 공항 (선택)</Text>
                 <Text style={styles.help}>
-                  {draftAirport
-                    ? `${draftAirport.name}\n지정하면 공항에서 첫 장소까지, 마지막 장소에서 공항까지 이동 시간을 계산해요. 여유 시간은 입국 수속·공항 대기만 정해 주세요(예: 도착 후 1시간, 출발 전 2시간).`
-                    : '지정하면 공항에서 첫 장소까지, 마지막 장소에서 공항까지 이동 시간을 계산해요. 지정하지 않으면 위 여유 시간만으로 계산해요.'}
+                  {draftDepartureAirport
+                    ? `${draftDepartureAirport.name}\n마지막 장소에서 이 공항까지 이동 시간을 계산해요.`
+                    : draftAirport
+                      ? `도착 공항과 같아요 (${draftAirport.name}).\n다른 공항에서 출발한다면 변경해 주세요.`
+                      : '지정하면 마지막 장소에서 공항까지 이동 시간을 계산해요. 지정하지 않으면 위 여유 시간만으로 계산해요.'}
                 </Text>
               </View>
-              <Pressable style={styles.airportButton} onPress={() => setPickerOpen(true)}>
-                <Text style={styles.airportButtonText}>{draftAirport ? '변경' : '지정'}</Text>
+              <Pressable style={styles.airportButton} onPress={() => setPickerTarget('departure')}>
+                <Text style={styles.airportButtonText}>
+                  {effectiveDeparture ? '변경' : '지정'}
+                </Text>
               </Pressable>
             </View>
           )}
@@ -266,19 +302,33 @@ export function TripSettingsModal({
         </ScrollView>
 
         <PlacePickerModal
-          visible={pickerOpen}
-          title="공항 선택"
-          help="도착·출발하는 공항을 검색해 골라 주세요."
+          visible={pickerTarget !== null}
+          title={pickerTarget === 'departure' ? '출발 공항 선택' : '도착 공항 선택'}
+          help={
+            pickerTarget === 'departure'
+              ? '마지막 날 출발하는 공항을 검색해 골라 주세요.'
+              : '1일차에 도착하는 공항을 검색해 골라 주세요.'
+          }
           defaultQuery={`${destination ?? ''} 공항`.trim()}
-          currentName={draftAirport?.name ?? null}
-          onClose={() => setPickerOpen(false)}
+          currentName={
+            pickerTarget === 'departure'
+              ? (draftDepartureAirport?.name ?? null)
+              : (draftAirport?.name ?? null)
+          }
+          onClose={() => setPickerTarget(null)}
           onPick={(place) => {
-            setDraftAirport(place);
-            setPickerOpen(false);
+            if (pickerTarget === 'departure') {
+              // 도착 공항과 같은 곳을 고르면 "같음"으로 둔다.
+              setDraftDepartureAirport(place.placeId === draftAirport?.placeId ? null : place);
+            } else {
+              setDraftAirport(place);
+            }
+            setPickerTarget(null);
           }}
           onClear={() => {
-            setDraftAirport(null);
-            setPickerOpen(false);
+            if (pickerTarget === 'departure') setDraftDepartureAirport(null);
+            else setDraftAirport(null);
+            setPickerTarget(null);
           }}
         />
       </View>
@@ -286,8 +336,9 @@ export function TripSettingsModal({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: 'white' },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  container: { flex: 1, backgroundColor: c.bg },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -295,17 +346,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: BORDER,
+    borderBottomColor: c.border,
   },
   headerSpacer: { width: 30 },
-  title: { fontSize: 17, fontWeight: '700', color: TEXT },
-  cancel: { fontSize: 15, color: MUTED },
+  title: { fontSize: 17, fontWeight: '700', color: c.text },
+  cancel: { fontSize: 15, color: c.muted },
   body: { paddingHorizontal: 20, paddingVertical: 16, paddingBottom: 40 },
-  label: { fontSize: 15, fontWeight: '700', color: TEXT },
-  help: { fontSize: 12, color: MUTED, marginTop: 2, marginBottom: 8 },
+  label: { fontSize: 15, fontWeight: '700', color: c.text },
+  help: { fontSize: 12, color: c.muted, marginTop: 2, marginBottom: 8 },
   divider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: BORDER,
+    backgroundColor: c.border,
     marginVertical: 16,
   },
   airportRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
@@ -314,28 +365,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
   },
   airportButtonText: { color: 'white', fontSize: 13, fontWeight: '700' },
   bufferBlock: { marginBottom: 8, paddingLeft: 12 },
-  bufferLabel: { fontSize: 14, fontWeight: '600', color: TEXT },
+  bufferLabel: { fontSize: 14, fontWeight: '600', color: c.text },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: BORDER,
-    backgroundColor: 'white',
+    borderColor: c.border,
+    backgroundColor: c.bg,
   },
-  chipSelected: { backgroundColor: ACCENT, borderColor: ACCENT },
-  chipText: { fontSize: 13, color: TEXT },
+  chipSelected: { backgroundColor: c.accent, borderColor: c.accent },
+  chipText: { fontSize: 13, color: c.text },
   chipTextSelected: { color: 'white', fontWeight: '700' },
   bottomButton: {
     marginTop: 24,
     paddingVertical: 14,
     borderRadius: 12,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
     alignItems: 'center',
   },
   bottomButtonText: { color: 'white', fontSize: 16, fontWeight: '700' },

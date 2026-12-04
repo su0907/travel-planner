@@ -15,12 +15,15 @@ import { DayTabs } from '@/components/day-tabs';
 import { formatDwell } from '@/components/dwell-modal';
 import { OverviewList } from '@/components/overview-list';
 import type { Place } from '@/lib/api';
+import type { OrderPreview } from '@/hooks/use-itinerary';
+import type { Pins } from '@/lib/recommend';
 import { MAX_DAYS, type Days } from '@/lib/days';
 import { formatKm, formatMinutes } from '@/lib/format';
 import { DEFAULT_DWELL_MINUTES, type HoursCheck } from '@/hooks/use-schedule-check';
 import type { OverviewData } from '@/lib/overview';
 import { LEG_COLORS, type RouteData } from '@/lib/route';
 import { describeStop, settingsLabel, STALE_COLOR } from '@/lib/schedule';
+import { useColors, type Colors } from '@/hooks/theme';
 
 /** 하단 패널이 멈추는 세 단계: 접힘(요약 한 줄) / 중간 / 펼침(목록을 넓게) */
 export type PanelSnap = 'collapsed' | 'mid' | 'expanded';
@@ -76,12 +79,31 @@ type Props = {
   /** 모든 일차의 장소 수 합계 */
   totalPlaces: number;
   onSelectDay: (index: number) => void;
+  /** 아직 일차에 배정하지 않은 장소 수와, 그 탭을 보고 있는지 */
+  poolCount: number;
+  inPool: boolean;
+  onSelectPool: () => void;
+  /** 방금 한 자동 배분을 되돌릴 수 있는지 */
+  canUndoSplit: boolean;
+  onUndoSplit: () => void;
+  /** 자동 배분 결과 안내(첫날·마지막 날이 짧다, 장소가 많다 등). 없으면 빈 배열 */
+  splitNotes: string[];
   onSelectOverview: () => void;
   onAddDay: () => void;
   onRemoveDay: (index: number) => void;
   onSplit: () => void;
   onMoveToDay: (placeId: string) => void;
   onOptimize: () => void;
+  /** 추천 순서 미리보기(없으면 null). 적용하기 전에는 일정이 바뀌지 않는다. */
+  preview: OrderPreview | null;
+  onApplyPreview: () => void;
+  onCancelPreview: () => void;
+  /** 방금 적용한 추천 순서를 되돌릴 수 있는지 */
+  canUndo: boolean;
+  onUndo: () => void;
+  /** 순서 고정한 장소(id → 첫/마지막) */
+  pins: Pins;
+  onPin: (placeId: string) => void;
   onSave: () => void;
   onClear: () => void;
   onMove: (index: number, direction: -1 | 1) => void;
@@ -93,8 +115,6 @@ type Props = {
   /** 이 일차 밤의 숙소 이름(정하지 않았으면 null) */
   lodgingName: string | null;
   onEditLodging: () => void;
-  /** 장소 검색 화면을 연다(빈 일차 안내의 버튼) */
-  onOpenSearch: () => void;
 };
 
 function roleLabel(index: number, total: number): string {
@@ -142,12 +162,25 @@ export function PlacePanel({
   activeDay,
   totalPlaces,
   onSelectDay,
+  poolCount,
+  inPool,
+  onSelectPool,
+  canUndoSplit,
+  onUndoSplit,
+  splitNotes,
   onSelectOverview,
   onAddDay,
   onRemoveDay,
   onSplit,
   onMoveToDay,
   onOptimize,
+  preview,
+  onApplyPreview,
+  onCancelPreview,
+  canUndo,
+  onUndo,
+  pins,
+  onPin,
   onSave,
   onMove,
   onRemove,
@@ -155,8 +188,9 @@ export function PlacePanel({
   showLodging,
   lodgingName,
   onEditLodging,
-  onOpenSearch,
 }: Props) {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   // 전체 보기면 전체 경로, 아니면 지금 일차의 경로를 기준으로 합계·안내를 보여 준다.
   const mode = (overview ? overviewData?.mode : routeData?.result.mode) ?? 'DRIVE';
   const approx = mode === 'ESTIMATED' ? '약 ' : '';
@@ -173,6 +207,7 @@ export function PlacePanel({
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const busy = loading || splitting;
+  // 일차가 여러 개이거나 보관함에 장소가 있으면 ⇄(옮기기)를 보여 준다.
   const multiDay = dayCounts.length > 1;
 
   // ---------- 올렸다 내렸다 하는 동작 ----------
@@ -322,6 +357,9 @@ export function PlacePanel({
 
         <DayTabs
           counts={dayCounts}
+          poolCount={poolCount}
+          poolSelected={inPool}
+          onSelectPool={onSelectPool}
           active={activeDay}
           overview={overview}
           canAdd={dayCounts.length < MAX_DAYS}
@@ -346,13 +384,27 @@ export function PlacePanel({
           >
             <Text style={styles.actionText}>자동 배분</Text>
           </Pressable>
+          {canUndoSplit && (
+            <Pressable
+              style={[styles.action, styles.undoAction]}
+              onPress={onUndoSplit}
+              disabled={busy}
+            >
+              <Text style={styles.undoText}>배분 되돌리기</Text>
+            </Pressable>
+          )}
           <Pressable
             style={[styles.action, (!canOptimize || busy) && styles.disabledButton]}
             onPress={onOptimize}
             disabled={!canOptimize || busy}
           >
-            <Text style={styles.actionText}>최적 순서</Text>
+            <Text style={styles.actionText}>추천 순서</Text>
           </Pressable>
+          {canUndo && (
+            <Pressable style={[styles.action, styles.undoAction]} onPress={onUndo} disabled={busy}>
+              <Text style={styles.undoText}>되돌리기</Text>
+            </Pressable>
+          )}
           <Pressable
             style={[styles.action, (totalPlaces === 0 || hours.checking) && styles.disabledButton]}
             onPress={onCheckHours}
@@ -379,10 +431,53 @@ export function PlacePanel({
           <Text style={styles.hint}>장소를 한 곳 더 담으면 이동 경로와 시간이 나와요.</Text>
         )}
 
-        {!overview && places.length >= 2 && !canOptimize && (
+        {!overview && inPool && places.length > 0 && (
           <Text style={styles.hint}>
-            최적 순서는 이 일차에 장소가 4곳 이상일 때 사용할 수 있어요.
+            아직 일차에 나누지 않은 장소예요. "자동 배분"으로 일차를 나누거나, 장소의 ⇄ 로 직접 옮길 수 있어요.
           </Text>
+        )}
+
+        {!overview && !inPool && places.length >= 2 && !canOptimize && (
+          <Text style={styles.hint}>
+            추천 순서는 출발·도착 지점(공항·숙소 포함)까지 4곳 이상일 때 쓸 수 있어요.
+          </Text>
+        )}
+
+        {!overview && preview && (
+          <View style={styles.previewBox}>
+            <Text style={styles.previewTitle}>
+              {preview.same ? '지금 순서가 이미 가장 효율적이에요' : '추천 순서 미리보기'}
+            </Text>
+            {!preview.same && (
+              <Text style={styles.previewOrder} numberOfLines={4}>
+                {preview.after.map((p, i) => `${i + 1}. ${p.name}`).join('  →  ')}
+              </Text>
+            )}
+            <Text style={styles.previewMeta}>
+              {`이동 ${formatKm(preview.distanceMeters)} · ${formatMinutes(preview.durationSeconds)} (공항·숙소 구간 포함)`}
+            </Text>
+            <View style={styles.previewButtons}>
+              {!preview.same && (
+                <Pressable style={styles.action} onPress={onApplyPreview}>
+                  <Text style={styles.actionText}>이 순서로 적용</Text>
+                </Pressable>
+              )}
+              <Pressable style={[styles.action, styles.undoAction]} onPress={onCancelPreview}>
+                <Text style={styles.undoText}>{preview.same ? '확인' : '닫기'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {splitNotes.length > 0 && (
+          <View style={styles.noteBox}>
+            <Text style={styles.noteTitle}>자동 배분 결과</Text>
+            {splitNotes.map((note) => (
+              <Text key={note} style={styles.noteText}>
+                • {note}
+              </Text>
+            ))}
+          </View>
         )}
 
         {modeNotice && <Text style={styles.notice}>{modeNotice}</Text>}
@@ -411,16 +506,19 @@ export function PlacePanel({
         ) : places.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={styles.emptyTitle}>
-              {totalPlaces > 0 ? '이 일차는 아직 비어 있어요' : '아직 담은 장소가 없어요'}
+              {inPool
+                ? '미배정 장소가 없어요'
+                : totalPlaces > 0
+                  ? '이 일차는 아직 비어 있어요'
+                  : '아직 담은 장소가 없어요'}
             </Text>
             <Text style={styles.empty}>
-              {totalPlaces > 0
-                ? '새 장소를 검색해 담거나, 다른 일차 탭에서 ⇄ 버튼으로 이 일차로 옮길 수 있어요.'
-                : '장소를 검색하거나, 지도에서 장소를 눌러 바로 담아 보세요. 담은 장소는 일차별로 나누고 경로까지 그려 드려요.'}
+              {inPool
+                ? '위쪽 검색창에서 장소를 검색해 담으면 여기에 모여요. 다 담은 뒤 "자동 배분"으로 일차를 나눠 보세요.'
+                : totalPlaces > 0
+                ? '위쪽 검색창에서 새 장소를 검색해 담거나, 다른 일차 탭에서 ⇄ 버튼으로 이 일차로 옮길 수 있어요.'
+                : '위쪽 검색창에서 장소를 검색하거나, 지도에서 장소를 눌러 바로 담아 보세요. 담은 장소는 일차별로 나누고 경로까지 그려 드려요.'}
             </Text>
-            <Pressable style={styles.emptyButton} onPress={onOpenSearch}>
-              <Text style={styles.emptyButtonText}>장소 검색</Text>
-            </Pressable>
           </View>
         ) : (
           <ScrollView
@@ -432,7 +530,7 @@ export function PlacePanel({
             {places.map((p, i) => {
               const leg = inSync ? routeData?.result.legs[i] : undefined;
               const isLast = i === places.length - 1;
-              const badgeColor = isLast ? '#6b7280' : LEG_COLORS[i % LEG_COLORS.length];
+              const badgeColor = inPool || isLast ? c.muted : LEG_COLORS[i % LEG_COLORS.length];
               const stop = hours.stopOf(p.placeId);
               const stopHours = stop ? describeStop(stop, hours.stale) : null;
               const expanded = expandedId === p.placeId && stop?.weeklyHours != null;
@@ -440,7 +538,9 @@ export function PlacePanel({
               return (
                 <View key={p.placeId} style={styles.row}>
                   <View style={[styles.badge, { backgroundColor: badgeColor }]}>
-                    <Text style={styles.badgeText}>{roleLabel(i, places.length)}</Text>
+                    <Text style={styles.badgeText}>
+                      {inPool ? `${i + 1}` : roleLabel(i, places.length)}
+                    </Text>
                   </View>
                   <Pressable
                     style={styles.rowText}
@@ -460,6 +560,20 @@ export function PlacePanel({
                         {`머무는 시간 ${formatDwell(p.dwellMinutes ?? DEFAULT_DWELL_MINUTES)}${p.dwellMinutes === undefined ? ' (기본)' : ''}  ›`}
                       </Text>
                     </Pressable>
+                    {!inPool && (
+                    <Pressable hitSlop={6} onPress={() => onPin(p.placeId)}>
+                      <Text
+                        style={[styles.pinLine, pins[p.placeId] === undefined && styles.pinLineOff]}
+                        numberOfLines={1}
+                      >
+                        {pins[p.placeId] === 'first'
+                          ? '📌 첫 장소로 고정됨  ›'
+                          : pins[p.placeId] === 'last'
+                            ? '📌 마지막 장소로 고정됨  ›'
+                            : '📌 순서 고정  ›'}
+                      </Text>
+                    </Pressable>
+                    )}
                     {stopHours && (
                       <Text style={[styles.hoursLine, { color: stopHours.color }]} numberOfLines={1}>
                         {stopHours.text}
@@ -516,13 +630,14 @@ export function PlacePanel({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
   panel: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'white',
+    backgroundColor: c.bg,
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     paddingHorizontal: 16,
@@ -539,7 +654,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#d1d5db',
+    backgroundColor: c.line,
     marginBottom: 8,
   },
   header: {
@@ -552,9 +667,9 @@ const styles = StyleSheet.create({
   // 남는 높이를 쓰되, 부모가 작아지면 안쪽을 잘라 낸다.
   body: { flex: 1, overflow: 'hidden' },
   headerLeft: { flex: 1, paddingRight: 8 },
-  title: { fontSize: 17, fontWeight: '700' },
-  savedTitle: { fontSize: 12, color: '#16a34a', marginTop: 2 },
-  total: { fontSize: 15, fontWeight: '700', color: '#1d4ed8' },
+  title: { fontSize: 17, fontWeight: '700', color: c.text },
+  savedTitle: { fontSize: 12, color: c.success, marginTop: 2 },
+  total: { fontSize: 15, fontWeight: '700', color: c.accent },
   // 버튼 줄도 줄어들지 않게 고정한다. 남는 공간은 아래 장소 목록(listScroll)이 쓴다.
   actionScroll: { flexGrow: 0, flexShrink: 0, marginBottom: 6 },
   listScroll: { flex: 1 },
@@ -563,38 +678,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#1d4ed8',
+    backgroundColor: c.accent,
   },
   actionText: { color: 'white', fontSize: 13, fontWeight: '600' },
   disabledButton: { opacity: 0.4 },
-  hint: { fontSize: 12, color: '#6b7280', marginBottom: 4 },
+  hint: { fontSize: 12, color: c.muted, marginBottom: 4 },
   notice: {
     fontSize: 12,
-    color: '#b45309',
-    backgroundColor: '#fffbeb',
+    color: c.warn,
+    backgroundColor: c.warnBg,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 6,
     marginBottom: 6,
   },
   emptyBox: { paddingTop: 14, alignItems: 'flex-start' },
-  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 4 },
-  empty: { fontSize: 13, color: '#6b7280', lineHeight: 19 },
-  emptyButton: {
-    marginTop: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 8,
-    backgroundColor: '#1d4ed8',
-  },
-  emptyButtonText: { color: 'white', fontSize: 13, fontWeight: '700' },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: c.text, marginBottom: 4 },
+  empty: { fontSize: 13, color: c.muted, lineHeight: 19 },
   list: { paddingBottom: 8 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e5e7eb',
+    borderBottomColor: c.border,
   },
   badge: {
     minWidth: 44,
@@ -606,13 +713,36 @@ const styles = StyleSheet.create({
   },
   badgeText: { fontSize: 11, fontWeight: '700', color: 'white' },
   rowText: { flex: 1, paddingRight: 6 },
-  name: { fontSize: 15, fontWeight: '600' },
-  muted: { fontSize: 12, color: '#6b7280' },
+  name: { fontSize: 15, fontWeight: '600', color: c.text },
+  muted: { fontSize: 12, color: c.muted },
   hoursLine: { fontSize: 12, fontWeight: '600', marginTop: 1 },
-  dwellLine: { fontSize: 12, color: '#1d4ed8', marginTop: 1 },
-  weekly: { marginTop: 4, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: '#f9fafb', borderRadius: 6 },
-  weeklyLine: { fontSize: 12, color: '#374151', lineHeight: 18 },
-  weeklyToday: { fontWeight: '700', color: '#111827' },
+  dwellLine: { fontSize: 12, color: c.accent, marginTop: 1 },
+  pinLine: { fontSize: 12, color: c.warn, marginTop: 1, fontWeight: '600' },
+  pinLineOff: { color: c.faint, fontWeight: '400' },
+  undoAction: { backgroundColor: c.border },
+  undoText: { color: c.text2, fontSize: 13, fontWeight: '600' },
+  noteBox: {
+    backgroundColor: c.warnBg,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  noteTitle: { fontSize: 13, fontWeight: '700', color: c.warnText, marginBottom: 2 },
+  noteText: { fontSize: 12, color: c.warnText, lineHeight: 18 },
+  previewBox: {
+    backgroundColor: c.accentSoft,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+  },
+  previewTitle: { fontSize: 14, fontWeight: '700', color: c.accentText },
+  previewOrder: { fontSize: 12, color: c.text2, marginTop: 4, lineHeight: 18 },
+  previewMeta: { fontSize: 12, color: c.muted, marginTop: 4 },
+  previewButtons: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  weekly: { marginTop: 4, paddingVertical: 4, paddingHorizontal: 8, backgroundColor: c.surface2, borderRadius: 6 },
+  weeklyLine: { fontSize: 12, color: c.text2, lineHeight: 18 },
+  weeklyToday: { fontWeight: '700', color: c.text },
   settingsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -621,24 +751,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     marginBottom: 6,
     borderRadius: 8,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: c.surface,
   },
-  settingsText: { flex: 1, fontSize: 13, fontWeight: '600', color: '#111827' },
-  settingsEmpty: { color: '#b45309' },
-  settingsEdit: { fontSize: 13, fontWeight: '700', color: '#1d4ed8', paddingLeft: 8 },
+  settingsText: { flex: 1, fontSize: 13, fontWeight: '600', color: c.text },
+  settingsEmpty: { color: c.warn },
+  settingsEdit: { fontSize: 13, fontWeight: '700', color: c.accent, paddingLeft: 8 },
   hoursSummary: {
-    backgroundColor: '#f9fafb',
+    backgroundColor: c.surface2,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 6,
     marginBottom: 6,
   },
   hoursHeadline: { fontSize: 13, fontWeight: '700' },
-  hoursNote: { fontSize: 11, color: '#6b7280', marginTop: 2 },
+  hoursNote: { fontSize: 11, color: c.muted, marginTop: 2 },
   iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
-  iconText: { fontSize: 14, color: '#374151' },
-  disabledText: { color: '#d1d5db' },
-  moveText: { fontSize: 15, color: '#1d4ed8' },
-  removeText: { fontSize: 14, color: '#dc2626' },
-  error: { color: '#dc2626', fontSize: 13, marginBottom: 4 },
+  iconText: { fontSize: 14, color: c.text2 },
+  disabledText: { color: c.line },
+  moveText: { fontSize: 15, color: c.accent },
+  removeText: { fontSize: 14, color: c.danger },
+  error: { color: c.danger, fontSize: 13, marginBottom: 4 },
 });

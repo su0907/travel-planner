@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -13,7 +13,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCENT, BORDER, MUTED, TEXT } from '@/constants/palette';
 import { useAuth } from '@/hooks/auth-context';
 import {
   fetchProviders,
@@ -24,6 +23,7 @@ import {
   type AuthProviders,
 } from '@/lib/api';
 import { getGoogleIdToken, getKakaoAccessToken, SocialCancelled } from '@/lib/social-login';
+import { useColors, type Colors } from '@/hooks/theme';
 
 type Mode = 'home' | 'login' | 'signup';
 
@@ -31,6 +31,8 @@ const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MIN_PASSWORD = 8;
 
 export default function LoginScreen() {
+  const c = useColors();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const { signIn } = useAuth();
 
@@ -156,7 +158,7 @@ export default function LoginScreen() {
               <Text style={styles.googleText}>Sign in with Google</Text>
             </Pressable>
           )}
-          {busy && <ActivityIndicator style={styles.homeSpinner} color={MUTED} />}
+          {busy && <ActivityIndicator style={styles.homeSpinner} color={c.muted} />}
 
           <View style={styles.linkRow}>
             <Pressable onPress={() => switchMode('signup')} hitSlop={10} disabled={busy}>
@@ -201,7 +203,7 @@ export default function LoginScreen() {
           value={email}
           onChangeText={setEmail}
           placeholder="이메일"
-          placeholderTextColor="#9ca3af"
+          placeholderTextColor={c.faint}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="email-address"
@@ -214,7 +216,7 @@ export default function LoginScreen() {
           value={password}
           onChangeText={setPassword}
           placeholder={signup ? `비밀번호 (${MIN_PASSWORD}자 이상)` : '비밀번호'}
-          placeholderTextColor="#9ca3af"
+          placeholderTextColor={c.faint}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -229,7 +231,7 @@ export default function LoginScreen() {
             value={name}
             onChangeText={setName}
             placeholder="이름 (선택)"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={c.faint}
             maxLength={50}
             editable={!busy}
             onSubmitEditing={() => void submit()}
@@ -264,15 +266,16 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: 'white' },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  flex: { flex: 1, backgroundColor: c.bg },
   content: { paddingHorizontal: 24 },
 
-  home: { flex: 1, backgroundColor: 'white', paddingHorizontal: 24 },
+  home: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 24 },
   logoArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  logoMark: { fontSize: 38, fontWeight: '800', letterSpacing: 8, color: TEXT, lineHeight: 46 },
-  logoBar: { width: 36, height: 3, borderRadius: 2, backgroundColor: ACCENT, marginTop: 16 },
-  logoSub: { fontSize: 13, color: MUTED, marginTop: 14 },
+  logoMark: { fontSize: 38, fontWeight: '800', letterSpacing: 8, color: c.text, lineHeight: 46 },
+  logoBar: { width: 36, height: 3, borderRadius: 2, backgroundColor: c.accent, marginTop: 16 },
+  logoSub: { fontSize: 13, color: c.muted, marginTop: 14 },
   homeBottom: { width: '100%' },
   homeSpinner: { marginTop: 4 },
   linkRow: {
@@ -282,30 +285,30 @@ const styles = StyleSheet.create({
     marginTop: 22,
     gap: 16,
   },
-  linkDivider: { width: StyleSheet.hairlineWidth, height: 12, backgroundColor: MUTED },
-  linkText: { fontSize: 13, color: MUTED },
+  linkDivider: { width: StyleSheet.hairlineWidth, height: 12, backgroundColor: c.muted },
+  linkText: { fontSize: 13, color: c.muted },
   switchLink: { alignItems: 'center', marginTop: 22 },
 
   back: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 16 },
-  backText: { fontSize: 16, color: TEXT },
-  title: { fontSize: 26, fontWeight: '800', color: TEXT },
-  subtitle: { fontSize: 14, color: MUTED, marginTop: 8, marginBottom: 28, lineHeight: 20 },
+  backText: { fontSize: 16, color: c.text },
+  title: { fontSize: 26, fontWeight: '800', color: c.text },
+  subtitle: { fontSize: 14, color: c.muted, marginTop: 8, marginBottom: 28, lineHeight: 20 },
   input: {
     height: 50,
     paddingHorizontal: 14,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: BORDER,
+    borderColor: c.border,
     fontSize: 16,
-    color: TEXT,
+    color: c.text,
     marginBottom: 10,
   },
-  error: { fontSize: 13, color: '#dc2626', marginBottom: 10, lineHeight: 19 },
+  error: { fontSize: 13, color: c.danger, marginBottom: 10, lineHeight: 19 },
   errorCenter: { textAlign: 'center' },
   submit: {
     height: 52,
     borderRadius: 12,
-    backgroundColor: ACCENT,
+    backgroundColor: c.accent,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
@@ -325,8 +328,9 @@ const styles = StyleSheet.create({
   kakaoButton: { backgroundColor: '#FEE500', borderRadius: 8 },
   kakaoSymbol: { width: 32, height: 32 },
   kakaoText: { fontSize: 16, fontWeight: '500', color: 'rgba(0,0,0,0.85)' },
-  googleButton: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#747775', borderRadius: 4 },
+  googleButton: { backgroundColor: '#F2F2F2', borderRadius: 4 },
   googleIcon: { left: 6, width: 36 },
   googleSymbol: { width: 36, height: 36 },
   googleText: { fontSize: 14, lineHeight: 20, fontWeight: '500', color: '#1F1F1F' },
 });
+

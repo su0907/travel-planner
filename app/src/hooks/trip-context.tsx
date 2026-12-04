@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { createContext, useContext, type ReactNode } from 'react';
+import React, { createContext, useContext, useRef, type ReactNode } from 'react';
 
 import { useItinerary } from '@/hooks/use-itinerary';
 import { useTripStorage } from '@/hooks/use-trip-storage';
@@ -27,9 +27,19 @@ export function useOpenTrip(): (id: number) => Promise<void> {
   const itinerary = useTrip();
   const storage = useTripStorage(itinerary);
   const router = useRouter();
+  const busy = useRef(false);
 
+  // 여행 카드를 연달아 눌러도 편집 화면이 한 번만 열리게 한다. 불러오는 동안과 이동 직후 잠깐 잠근다.
   return async (id: number) => {
-    const loaded = await storage.loadTrip(id);
-    if (loaded) router.push('/trip/edit');
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const loaded = await storage.loadTrip(id);
+      if (loaded) router.push('/trip/edit');
+    } finally {
+      setTimeout(() => {
+        busy.current = false;
+      }, 800);
+    }
   };
 }

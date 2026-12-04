@@ -47,6 +47,8 @@ public final class ClusterDto {
     /**
      * places: 나눌 장소들(위치 포함). dayCount: 여행 일수.
      * lodging: 선택. 있으면 1일차를 숙소에서 가까운 묶음으로 정한다(없으면 첫 번째 장소 기준).
+     * endPoint: 선택. 있으면 마지막 날을 이 지점(예: 출발 공항)에서 가까운 묶음으로 정한다.
+     *   일차 순서는 "시작 지점 → 각 묶음 → 끝 지점"의 이동 거리가 가장 짧아지도록 정한다.
      * minPerDay / maxPerDay: 선택. 하루에 담을 장소 수의 최소·최대.
      *   안 보내면 최소는 2곳(장소가 일수의 2배보다 적으면 1곳), 최대는 올림(장소 수 ÷ 일수 × 1.5)로 정한다.
      */
@@ -69,7 +71,10 @@ public final class ClusterDto {
 
             @Min(value = 1, message = "하루 최대 장소 수는 1 이상이어야 합니다.")
             @Max(value = 100, message = "하루 최대 장소 수는 100 이하여야 합니다.")
-            Integer maxPerDay) {
+            Integer maxPerDay,
+
+            @Valid
+            Point endPoint) {
     }
 
     /** 하루 일정 묶음. 일차 안의 방문 순서는 아직 정해지지 않았다(경로 최적화 단계에서 정한다). */

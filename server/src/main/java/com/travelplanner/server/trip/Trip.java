@@ -63,6 +63,13 @@ public class Trip {
     @Column(length = 255)
     private String airportPlaceId;
 
+    /**
+     * 마지막 날 출발하는 공항의 placeId. 비어 있으면 도착 공항(airportPlaceId)과 같은 공항으로 본다.
+     * 들어오는 공항과 나가는 공항이 다른 여행을 위한 값이다.
+     */
+    @Column(length = 255)
+    private String departureAirportPlaceId;
+
     /** 목적지의 IANA 시간대(예: Asia/Tokyo). 영업시간·도착 시각 계산에 쓴다. */
     @Column(length = 64)
     private String timeZone;
@@ -117,9 +124,10 @@ public class Trip {
         this.departureTime = departureTime;
     }
 
-    /** 공항을 바꾼다. null 이면 비운다. */
-    public void updateAirport(String airportPlaceId) {
+    /** 도착 공항과 출발 공항을 바꾼다. null 이면 비운다(출발 공항이 null 이면 도착 공항과 같다). */
+    public void updateAirport(String airportPlaceId, String departureAirportPlaceId) {
         this.airportPlaceId = airportPlaceId;
+        this.departureAirportPlaceId = departureAirportPlaceId;
     }
 
     public void addDay(TripDay day) {

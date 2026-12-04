@@ -50,6 +50,9 @@ public class TripService {
         if (trip.getAirportPlaceId() != null && !trip.getAirportPlaceId().isBlank()) {
             placeIds.add(trip.getAirportPlaceId());
         }
+        if (trip.getDepartureAirportPlaceId() != null && !trip.getDepartureAirportPlaceId().isBlank()) {
+            placeIds.add(trip.getDepartureAirportPlaceId());
+        }
 
         Map<String, TripDto.PlaceView> places = placeIds.parallelStream()
                 .collect(Collectors.toConcurrentMap(
@@ -79,6 +82,7 @@ public class TripService {
                 trip.getLodgingPlaceId(), trip.getTimeZone(),
                 trip.getArrivalTime(), trip.getDepartureTime(),
                 placeViewOrNull(places, trip.getAirportPlaceId()),
+                placeViewOrNull(places, trip.getDepartureAirportPlaceId()),
                 days);
     }
 
@@ -157,7 +161,9 @@ public class TripService {
                 blankToNull(request.timeZone()),
                 request.arrivalTime(),
                 request.departureTime());
-        trip.updateAirport(blankToNull(request.airportPlaceId()));
+        trip.updateAirport(
+                blankToNull(request.airportPlaceId()),
+                blankToNull(request.departureAirportPlaceId()));
     }
 
     private void applyDays(Trip trip, TripDto.SaveRequest request) {
@@ -195,9 +201,11 @@ public class TripService {
 
     private TripSummary toSummary(Trip trip) {
         long stopCount = trip.getDays().stream().mapToLong(d -> d.getStops().size()).sum();
+        // 일차 번호 0은 일차에 배정하지 않은 장소 보관함이라 일차 수에는 세지 않는다.
+        long dayCount = trip.getDays().stream().filter(d -> d.getDayNumber() > 0).count();
         return new TripSummary(
                 trip.getId(), trip.getTitle(), trip.getUpdatedAt(),
-                (long) trip.getDays().size(), stopCount);
+                dayCount, stopCount);
     }
 
     private String blankToNull(String value) {

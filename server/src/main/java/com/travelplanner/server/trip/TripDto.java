@@ -30,7 +30,7 @@ public final class TripDto {
             String title,
 
             @NotNull(message = "일차 목록이 필요합니다.")
-            @Size(min = 1, max = 30, message = "일차는 1~30개까지 가능합니다.")
+            @Size(min = 1, max = 31, message = "일차는 1~30개까지 가능합니다(일차 번호 0은 일차에 배정하지 않은 장소 보관함).")
             List<@Valid DayRequest> days,
 
             @Size(max = 100, message = "목적지는 100자 이하로 입력해 주세요.")
@@ -53,7 +53,10 @@ public final class TripDto {
             LocalTime departureTime,
 
             @Size(max = 255, message = "공항 placeId가 너무 깁니다.")
-            String airportPlaceId) {
+            String airportPlaceId,
+
+            @Size(max = 255, message = "출발 공항 placeId가 너무 깁니다.")
+            String departureAirportPlaceId) {
     }
 
     /**
@@ -61,7 +64,7 @@ public final class TripDto {
      * 장소별 시간·고정 여부를 저장하려면 stops 를 쓴다.
      */
     public record DayRequest(
-            @Min(value = 1, message = "일차 번호는 1 이상이어야 합니다.")
+            @Min(value = 0, message = "일차 번호는 0 이상이어야 합니다(0 = 아직 일차에 배정하지 않은 장소).")
             int dayNumber,
 
             @Size(max = 50, message = "하루 장소는 최대 50개까지 가능합니다.")
@@ -129,6 +132,7 @@ public final class TripDto {
             LocalTime arrivalTime,
             LocalTime departureTime,
             PlaceView airportPlace,
+            PlaceView departureAirportPlace,
             List<DayView> days) {
     }
 }

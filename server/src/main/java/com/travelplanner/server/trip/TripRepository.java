@@ -20,7 +20,7 @@ public interface TripRepository extends JpaRepository<Trip, Long> {
     @Query("""
             select new com.travelplanner.server.trip.TripSummary(
                 t.id, t.title, t.updatedAt,
-                (select count(d) from TripDay d where d.trip = t),
+                (select count(d) from TripDay d where d.trip = t and d.dayNumber > 0),
                 (select count(s) from TripStop s where s.day.trip = t))
             from Trip t
             where t.userId = :userId
@@ -28,3 +28,4 @@ public interface TripRepository extends JpaRepository<Trip, Long> {
             """)
     List<TripSummary> findSummaries(@Param("userId") Long userId);
 }
+

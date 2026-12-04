@@ -67,11 +67,14 @@ public class ClusterService {
         members.forEach(list -> list.sort(Integer::compareTo));
         double[][] centers = BalancedKMeans.mean(points, result.assignment(), k);
 
-        // 일차 순서: 기준점(숙소, 없으면 첫 번째 장소)에서 가까운 묶음부터 차례로 이어 간다
+        // 일차 순서: 시작 기준점(공항·숙소, 없으면 첫 번째 장소)에서 끝 기준점(있을 때)까지 이동 거리가 가장 짧은 순서로 정한다
         double[] start = request.lodging() != null
                 ? projection.toPlane(request.lodging().latitude(), request.lodging().longitude())
                 : projection.toPlane(places.get(0).latitude(), places.get(0).longitude());
-        List<Integer> dayOrder = orderByNearestChain(centers, start);
+        double[] end = request.endPoint() != null
+                ? projection.toPlane(request.endPoint().latitude(), request.endPoint().longitude())
+                : null;
+        List<Integer> dayOrder = orderDays(centers, start, end);
 
         List<ClusterDto.Day> days = new ArrayList<>();
         for (int d = 0; d < dayOrder.size(); d++) {
@@ -125,6 +128,58 @@ public class ClusterService {
                             + "곳까지만 담을 수 있습니다(현재 " + placeCount + "곳).");
         }
         return new int[] {minSize, maxSize};
+    }
+
+    /** 묶음이 이 수 이하이면 모든 순서를 따져 가장 짧은 경로를 찾는다(8! = 40320가지). 넘으면 가까운 곳부터 잇는다. */
+    private static final int MAX_EXACT_ORDER = 8;
+
+    /**
+     * 일차(묶음) 순서를 정한다. 시작 지점에서 출발해 모든 묶음의 중심을 한 번씩 지나
+     * 끝 지점(end 가 null 이면 마지막 묶음에서 끝)까지 가는 거리가 가장 짧은 순서다.
+     * 거리가 같으면 번호가 작은 순서를 고른다(같은 입력이면 항상 같은 결과).
+     */
+    private List<Integer> orderDays(double[][] centers, double[] start, double[] end) {
+        int k = centers.length;
+        if (k > MAX_EXACT_ORDER) {
+            return orderByNearestChain(centers, start);
+        }
+        int[] best = new int[k];
+        double[] bestCost = {Double.MAX_VALUE};
+        searchOrder(centers, start, end, new int[k], new boolean[k], 0, 0.0, best, bestCost);
+        List<Integer> order = new ArrayList<>();
+        for (int c : best) {
+            order.add(c);
+        }
+        return order;
+    }
+
+    private void searchOrder(double[][] centers, double[] from, double[] end, int[] current, boolean[] used,
+                             int depth, double cost, int[] best, double[] bestCost) {
+        int k = centers.length;
+        if (cost >= bestCost[0] - 1e-9) {
+            return;
+        }
+        if (depth == k) {
+            double total = cost;
+            if (end != null) {
+                total += Math.sqrt(BalancedKMeans.squaredDistance(centers[current[k - 1]], end));
+            }
+            if (total < bestCost[0] - 1e-9) {
+                bestCost[0] = total;
+                System.arraycopy(current, 0, best, 0, k);
+            }
+            return;
+        }
+        for (int c = 0; c < k; c++) {
+            if (used[c]) {
+                continue;
+            }
+            used[c] = true;
+            current[depth] = c;
+            double step = Math.sqrt(BalancedKMeans.squaredDistance(from, centers[c]));
+            searchOrder(centers, centers[c], end, current, used, depth + 1, cost + step, best, bestCost);
+            used[c] = false;
+        }
     }
 
     /** 기준점에서 가장 가까운 중심부터, 매번 현재 위치에서 가장 가까운 남은 중심으로 이어 간다. */
